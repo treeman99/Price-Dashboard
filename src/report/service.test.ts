@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DailyReportJson } from "../../shared/report.ts";
+import type { DeliveryResult } from "./deliver.ts";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "report-service-"));
 const DATA = path.join(TMP, "data");
@@ -125,9 +126,9 @@ function deps(opts: {
         return { code: r.code, stdout: r.stdout ?? "", stderrTail: "", timedOut: r.timedOut ?? false, spawnError: null };
       },
       sleep: opts.sleep ?? (async () => {}),
-      deliver: async (r: DailyReportJson) => {
+      deliver: async (r: DailyReportJson): Promise<DeliveryResult> => {
         delivered.push(r);
-        return { sent: { email: new Date().toISOString() }, skipped: {}, errors: [] };
+        return { sent: { email: new Date().toISOString() }, skipped: {}, failed: {}, errors: [] };
       },
     },
   };
@@ -258,13 +259,71 @@ test("화면 '보내기': 고른 채널만 보내고 발송 기록을 남긴다,
   const calls: string[][] = [];
   const r = await svc.sendReportRun(id, ["imessage"], async (_r, only) => {
     calls.push(only);
-    return { sent: { imessage: "2026-11-23T00:00:00.000Z" }, skipped: {}, errors: [] };
+    return { sent: { imessage: "2026-11-23T00:00:00.000Z" }, skipped: {}, failed: {}, errors: [] };
   });
   assert.deepEqual(calls, [["imessage"]]);
   assert.ok(r?.sent.imessage);
   assert.equal(svc.getReportRun(id)?.delivered.imessage, "2026-11-23T00:00:00.000Z");
   assert.equal(await svc.sendReportRun("../../etc", ["email"]), null);
   assert.equal(svc.getReportRun("../x"), null);
+});
+
+test("문자 실패: 발송 기록에 사유·시각을 남겨 목록·상세에 보여 주고, 나중에 '문자로 보내기'가 성공하면 지운다", async () => {
+  const id = runId();
+  const reason = "메시지 앱이 20초 안에 응답하지 않았습니다 — 응답 없는 메시지 앱을 다시 시작한 뒤 재발송했지만 실패: 메시지 앱이 60초 안에 응답하지 않았습니다";
+  const d = deps({
+    collector: async () => {
+      writeRun(id, report(id));
+      return { code: 0, stdout: `${JSON.stringify({ ok: true, runId: id })}\n` };
+    },
+  });
+  d.deps.deliver = async () => ({
+    sent: { email: "2026-12-03T00:16:08.251Z" },
+    skipped: {},
+    failed: { imessage: reason },
+    errors: [`문자 발송 예외: iMessage 발송 실패: ${reason}`],
+  });
+  await svc.runDailyReportJob("schedule", d.deps);
+
+  const row = svc.listReportRuns().find((r) => r.runId === id);
+  assert.deepEqual(row?.delivered, { email: "2026-12-03T00:16:08.251Z" }, "delivered 에는 보낸 채널만");
+  assert.equal(row?.deliveryFailures?.imessage?.reason, reason);
+  assert.ok(Date.parse(row?.deliveryFailures?.imessage?.at ?? "") > 0);
+  const detail = svc.getReportRun(id);
+  assert.equal(detail?.deliveryFailures?.imessage?.reason, reason);
+  assert.equal((detail?.delivered as Record<string, unknown>).failed, undefined);
+
+  const r = await svc.sendReportRun(id, ["imessage"], async () => ({
+    sent: { imessage: "2026-12-06T09:00:00.000Z" },
+    skipped: { email: "이번 발송 대상 아님" },
+    failed: {},
+    errors: [],
+  }));
+  assert.ok(r?.sent.imessage);
+  const after1 = svc.getReportRun(id);
+  assert.equal(after1?.delivered.imessage, "2026-12-06T09:00:00.000Z");
+  assert.equal(after1?.deliveryFailures?.imessage, undefined, "다시 보내 성공하면 실패 표시를 지운다");
+  assert.equal(after1?.delivered.email, "2026-12-03T00:16:08.251Z", "메일 기록은 그대로");
+});
+
+test("두 채널 모두 실패하면 보낸 채널 없이 실패 사유만 기록한다", async () => {
+  const id = runId();
+  let calls = 0;
+  const d = deps({
+    collector: async () => {
+      writeRun(id, report(id));
+      return { code: 0, stdout: `${JSON.stringify({ ok: true, runId: id })}\n` };
+    },
+  });
+  d.deps.deliver = async () => {
+    calls++;
+    return { sent: {}, skipped: {}, failed: { email: "메일 발송 실패(서버 로그 참고)", imessage: "메시지 앱이 20초 안에 응답하지 않았습니다" }, errors: ["x", "y"] };
+  };
+  await svc.runDailyReportJob("schedule", d.deps);
+  const row = svc.listReportRuns().find((r) => r.runId === id);
+  assert.deepEqual(row?.delivered, {});
+  assert.ok(row?.deliveryFailures?.email && row?.deliveryFailures?.imessage);
+  assert.equal(calls, 1);
 });
 
 test("기록이 아예 없으면(배포 직후) 봇 홈의 마지막 성공 실행으로 커버를 판정한다", () => {
@@ -403,7 +462,7 @@ test("지난 실행의 경유 주소: link-resolutions.json 을 덧씌워 원래
     let sent: DailyReportJson | null = null;
     await svc.sendReportRun(id, ["email"], async (rep) => {
       sent = rep;
-      return { sent: {}, skipped: {}, errors: [] };
+      return { sent: {}, skipped: {}, failed: {}, errors: [] };
     });
     assert.equal(sent!.news[0].items[0].url, "https://www.prnewswire.com/apac/pudu.html");
     const moved = svc.moveReportEntry(id, pudu.key, "sci");

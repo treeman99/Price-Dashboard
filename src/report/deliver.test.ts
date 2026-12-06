@@ -23,13 +23,20 @@ after(() => {
 
 const mails: { subject: string; html: string }[] = [];
 const texts: string[] = [];
+/** 발송 순서(채널 이름). */
+const order: string[] = [];
 let mailResult = true;
+/** 지정하면 문자 발송기가 이 오류로 실패한다(12/3 처럼 메시지 앱 무응답). */
+let textError: Error | null = null;
 deliver.__setReportSendersForTest({
   mail: async (o) => {
+    order.push("email");
     mails.push(o);
     return mailResult;
   },
   imessage: async (t) => {
+    order.push("imessage");
+    if (textError) throw textError;
     texts.push(t);
   },
 });
@@ -62,7 +69,9 @@ function connected(): void {
 beforeEach(() => {
   mails.length = 0;
   texts.length = 0;
+  order.length = 0;
   mailResult = true;
+  textError = null;
   connected();
   saveTabSettings({ report: { notifyEmail: false, notifyImessage: false } });
 });
@@ -245,4 +254,38 @@ test("문자 본문: 핵심 요약 + 모델별 상태 + 대시보드 링크, 짧
   assert.match(t, /http:\/\/localhost:7777\/#report$/);
   const fail = deliver.buildReportSmsText(sampleReport({ ok: false, successCount: 0, highlights: [] }), "x");
   assert.match(fail, /세 모델이 모두 건너뛰어/);
+});
+
+test("문자를 먼저 보내고 메일을 보낸다 — 문자가 실패하면 같은 회차 메일 맨 위에 실패 사유와 재발송 방법을 싣는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  textError = new Error(
+    "iMessage 발송 실패: 메시지 앱이 20초 안에 응답하지 않았습니다 — 응답 없는 메시지 앱을 다시 시작한 뒤 재발송했지만 실패: 메시지 앱이 60초 안에 응답하지 않았습니다"
+  );
+  const r = await deliver.deliverReport(sampleReport());
+  assert.deepEqual(order, ["imessage", "email"]);
+  assert.ok(r.sent.email, "문자가 실패해도 메일은 보낸다");
+  assert.equal(r.sent.imessage, undefined);
+  assert.match(r.failed.imessage ?? "", /^메시지 앱이 20초 안에 응답하지 않았습니다/, "사유에서 'iMessage 발송 실패:' 머리는 뗀다");
+  assert.equal(r.errors.length, 1);
+  const html = mails[0].html;
+  assert.match(html, /문자\(iMessage\) 발송 실패/);
+  assert.match(html, /메시지 앱이 20초 안에 응답하지 않았습니다/);
+  assert.match(html, /문자로 보내기/);
+});
+
+test("문자가 성공하면 메일에 문자 실패 안내가 없다, 메일 실패는 failed.email 로 남는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  mailResult = false;
+  const r = await deliver.deliverReport(sampleReport());
+  assert.ok(r.sent.imessage);
+  assert.equal(r.sent.email, undefined);
+  assert.match(r.failed.email ?? "", /메일 발송 실패/);
+  assert.equal(r.failed.imessage, undefined);
+  assert.doesNotMatch(mails[0].html, /문자\(iMessage\) 발송 실패/);
+});
+
+test("문자 실패 사유는 HTML 이스케이프해서 싣는다", () => {
+  const html = deliver.buildReportEmailHtml(sampleReport(), { smsFailure: "<b>앱</b> 무응답" });
+  assert.match(html, /&lt;b&gt;앱&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>앱<\/b>/);
 });

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Mail, MessageSquare, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Loader2, Mail, MailWarning, MessageSquare, MessageSquareWarning, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
 import type { CategoryDef, YoutubeCategoryDef } from "@shared/types";
 import { safeHref } from "@shared/url";
 import { youtubeId } from "@shared/youtube-thumb";
 import {
   DAILY_REPORT_OUTCOME_LABEL,
+  type DailyReportDeliveryFailures,
   type DailyReportListResponse,
   type DailyReportModelOutcome,
   type DailyReportRunSummary,
@@ -89,6 +90,16 @@ function runTone(r: { ok: boolean; successCount: number; modelCount: number }): 
   return { tone: "success", label: "세 모델 성공" };
 }
 
+const CHANNEL_LABEL = { email: "메일", imessage: "문자" } as const;
+
+/** 실패한 채널을 '문자 실패(12. 3. 09:16): 사유' 줄로. */
+function failureLines(f: DailyReportDeliveryFailures | undefined): string[] {
+  return (["imessage", "email"] as const).flatMap((c) => {
+    const x = f?.[c];
+    return x ? [`${CHANNEL_LABEL[c]} 발송 실패(${when(x.at)}): ${x.reason}`] : [];
+  });
+}
+
 /** 실행 목록 1행. */
 function RunRow({ run, selected, onSelect }: { run: DailyReportRunSummary; selected: boolean; onSelect: () => void }) {
   const t = runTone(run);
@@ -108,7 +119,17 @@ function RunRow({ run, selected, onSelect }: { run: DailyReportRunSummary; selec
           <StatusTag tone={t.tone}>{t.label}</StatusTag>
           <span className="text-[12px] text-muted-foreground">{TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
           {run.delivered.email && <Mail aria-label="메일 보냄" className="h-3.5 w-3.5 text-muted-foreground" />}
+          {run.deliveryFailures?.email && (
+            <MailWarning aria-label="메일 발송 실패" className="h-3.5 w-3.5 text-tone-warn">
+              <title>{failureLines({ email: run.deliveryFailures.email })[0]}</title>
+            </MailWarning>
+          )}
           {run.delivered.imessage && <MessageSquare aria-label="문자 보냄" className="h-3.5 w-3.5 text-muted-foreground" />}
+          {run.deliveryFailures?.imessage && (
+            <MessageSquareWarning aria-label="문자 발송 실패" className="h-3.5 w-3.5 text-tone-warn">
+              <title>{failureLines({ imessage: run.deliveryFailures.imessage })[0]}</title>
+            </MessageSquareWarning>
+          )}
         </div>
         <p className="num mt-1 text-[12.5px] text-muted-foreground">
           새 {run.counts.reported}건
@@ -181,7 +202,11 @@ function ReportDetail({
     try {
       const res = await api.sendReportRun(detail.runId, [ch]);
       if (res.sent[ch]) setMsg({ tone: "success", text: `${label}로 보냈습니다.` });
-      else setMsg({ tone: "warn", text: res.skipped[ch] ?? res.errors[0] ?? `${label}를 보내지 못했습니다.` });
+      else
+        setMsg({
+          tone: "warn",
+          text: res.failed?.[ch] ? `${label} 발송 실패: ${res.failed[ch]}` : (res.skipped[ch] ?? res.errors[0] ?? `${label}를 보내지 못했습니다.`),
+        });
       onSent();
     } catch (e) {
       setMsg({ tone: "error", text: (e as Error).message });
@@ -235,6 +260,16 @@ function ReportDetail({
         {detail.delivered.email ? ` · 메일 보냄 ${when(detail.delivered.email)}` : ""}
         {detail.delivered.imessage ? ` · 문자 보냄 ${when(detail.delivered.imessage)}` : ""}
       </p>
+      {failureLines(detail.deliveryFailures).length > 0 && (
+        <Notice tone="warn" className="mt-3">
+          {failureLines(detail.deliveryFailures).join(" / ")} — 위{" "}
+          {(["email", "imessage"] as const)
+            .filter((c) => detail.deliveryFailures?.[c])
+            .map((c) => `[${CHANNEL_LABEL[c]}로 보내기]`)
+            .join("·")}
+          로 다시 보낼 수 있습니다.
+        </Notice>
+      )}
       {msg && (
         <Notice tone={msg.tone} className="mt-3">
           {msg.text}
@@ -493,6 +528,9 @@ export function ReportBoard() {
   if (loading) return <LoadingState />;
 
   const last = overview?.lastAttempt ?? null;
+  // 가장 최근에 발송을 시도한 회차(보냈거나 실패한 회차)가 실패를 안고 있으면 맨 위에 알린다 — 다음 회차가 보내지면 사라진다.
+  const lastDelivery = overview?.runs.find((r) => Object.keys(r.delivered).length > 0 || r.deliveryFailures) ?? null;
+  const lastDeliveryFailures = failureLines(lastDelivery?.deliveryFailures);
   const ch = overview?.channels ?? null;
   const chLabel = (c: { enabled: boolean; ready: boolean } | undefined, name: string) =>
     !c ? null : !c.enabled ? `${name} 꺼짐` : c.ready ? `${name} 켜짐` : `${name} 켜짐(준비 안 됨)`;
@@ -545,6 +583,12 @@ export function ReportBoard() {
       {!running && last && !last.ok && (
         <Notice tone="warn">
           마지막 실행({when(last.at)}, {TRIGGER_LABEL[`price:${last.trigger}`] ?? last.trigger})이 실패했습니다 — {last.error}
+        </Notice>
+      )}
+      {lastDelivery && lastDeliveryFailures.length > 0 && (
+        <Notice tone="warn">
+          최근 회차({when(lastDelivery.startedAt)}) {lastDeliveryFailures.join(" / ")} — 목록에서 그 보고서를 열어 다시 보낼 수
+          있습니다.
         </Notice>
       )}
       {ch && (["email", "imessage"] as const).some((k) => ch[k].enabled && !ch[k].ready) && (

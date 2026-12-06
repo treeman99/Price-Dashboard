@@ -34,6 +34,7 @@ import { activeWatched } from "../youtube/watched.ts";
 import { isRecommendedChannel } from "../../shared/youtube.ts";
 import type {
   DailyReportAttempt,
+  DailyReportDeliveryFailures,
   DailyReportEntryView,
   DailyReportJson,
   DailyReportListResponse,
@@ -222,16 +223,51 @@ function recordAttempt(a: DailyReportAttempt): void {
   }
 }
 
-type DeliveryLedger = Record<string, Partial<Record<ReportChannel, string>>>;
+/**
+ * 실행별 발송 기록(data/daily-report-delivery.json): 보낸 채널 → 보낸 시각, 그리고 2026-12-06 부터 `failed`(보내려다
+ * 실패한 채널 → 시각·사유). 같은 채널을 나중에 다시 보내 성공하면 그 채널의 실패는 지운다.
+ */
+interface DeliveryRecord extends Partial<Record<ReportChannel, string>> {
+  failed?: DailyReportDeliveryFailures;
+}
+type DeliveryLedger = Record<string, DeliveryRecord>;
 
 function readDelivery(): DeliveryLedger {
   return readJson<DeliveryLedger>(DELIVERY_PATH) ?? {};
 }
 
-function noteDelivered(runId: string, sent: Partial<Record<ReportChannel, string>>): void {
-  if (!Object.keys(sent).length) return;
+const CHANNELS: ReportChannel[] = ["email", "imessage"];
+
+/** 보낸 채널만(화면의 delivered). */
+function sentOf(rec: DeliveryRecord | undefined): Partial<Record<ReportChannel, string>> {
+  const out: Partial<Record<ReportChannel, string>> = {};
+  for (const c of CHANNELS) if (typeof rec?.[c] === "string") out[c] = rec[c];
+  return out;
+}
+
+/** 아직 해결되지 않은 실패(그 채널을 보낸 기록이 없을 때만). 없으면 undefined. */
+function failuresOf(rec: DeliveryRecord | undefined): DailyReportDeliveryFailures | undefined {
+  const out: DailyReportDeliveryFailures = {};
+  for (const c of CHANNELS) {
+    const f = rec?.failed?.[c];
+    if (f && !rec?.[c]) out[c] = f;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function noteDelivered(runId: string, d: Pick<DeliveryResult, "sent"> & { failed?: DeliveryResult["failed"] }, now = new Date()): void {
+  const failed = d.failed ?? {};
+  if (!Object.keys(d.sent).length && !Object.keys(failed).length) return;
   const all = readDelivery();
-  all[runId] = { ...all[runId], ...sent };
+  const rec: DeliveryRecord = { ...all[runId], ...d.sent };
+  const failures: DailyReportDeliveryFailures = { ...rec.failed };
+  for (const c of CHANNELS) {
+    if (d.sent[c]) delete failures[c];
+    else if (failed[c]) failures[c] = { at: now.toISOString(), reason: failed[c]!.slice(0, 500) };
+  }
+  if (Object.keys(failures).length) rec.failed = failures;
+  else delete rec.failed;
+  all[runId] = rec;
   const keep = Object.keys(all).sort().slice(-DELIVERY_KEEP);
   try {
     writeJsonAtomic(DELIVERY_PATH, Object.fromEntries(keep.map((k) => [k, all[k]])));
@@ -337,11 +373,11 @@ async function finishRun(
     return { at: startedAt, finishedAt: finishedAt(), trigger, ok: false, runId, adopted, error };
   }
 
-  // 발송 — 같은 실행은 한 번만(이어받은 실행 포함).
-  if (!readDelivery()[runId]) {
+  // 발송 — 같은 실행은 한 번만(이어받은 실행 포함). 실패만 기록된 실행(보낸 채널 없음)은 예전처럼 '안 보낸 실행'이다.
+  if (!Object.keys(sentOf(readDelivery()[runId])).length) {
     if (shouldAutoDeliver(report, getReportLastAttempt())) {
       const d = await deps.deliver(report);
-      noteDelivered(runId, d.sent);
+      noteDelivered(runId, d);
     } else {
       log.info(`통합 보고서 발송 생략 [${runId}] — ${report.ok ? "새 항목 없음" : "연속 실패(첫 회만 알림)"}`);
     }
@@ -469,7 +505,8 @@ function runIdTime(runId: string): string {
 function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSummary | null {
   const dir = path.join(runsDir(), runId);
   const r = readJson<DailyReportJson>(path.join(dir, "report.json"));
-  const delivered = delivery[runId] ?? {};
+  const delivered = sentOf(delivery[runId]);
+  const deliveryFailures = failuresOf(delivery[runId]);
   if (r) {
     return {
       runId,
@@ -483,6 +520,7 @@ function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSumma
       counts: r.counts,
       highlights: r.highlights.slice(0, 3),
       delivered,
+      deliveryFailures,
     };
   }
   // report.json 이 생기기 전(2026-11-22 이전 배포본) 실행은 summary.json 으로 목록만 보여 준다.
@@ -500,6 +538,7 @@ function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSumma
     counts: s.counts,
     highlights: [],
     delivered,
+    deliveryFailures,
   };
 }
 
@@ -611,7 +650,12 @@ export function buildRunView(report: DailyReportJson, moves: MovesLedger[string]
 /** 실행 1건 상세. report.json 이 없는 옛 실행은 report.md 원문만. */
 export function getReportRun(
   runId: string
-): { report: DailyReportRunView | null; markdown: string | null; delivered: Partial<Record<ReportChannel, string>> } | null {
+): {
+  report: DailyReportRunView | null;
+  markdown: string | null;
+  delivered: Partial<Record<ReportChannel, string>>;
+  deliveryFailures?: DailyReportDeliveryFailures;
+} | null {
   if (!isValidRunId(runId)) return null;
   const dir = path.join(runsDir(), runId);
   if (!fs.existsSync(dir)) return null;
@@ -626,7 +670,13 @@ export function getReportRun(
   }
   // 둘 다 없으면 보여 줄 것이 없는 실행이다(보관 기간 정리 도중이거나 깨진 폴더) — 없는 실행과 같이 다룬다(404).
   if (!report && markdown === null) return null;
-  return { report: report ? buildRunView(report, readMoves()[runId]) : null, markdown, delivered: readDelivery()[runId] ?? {} };
+  const rec = readDelivery()[runId];
+  return {
+    report: report ? buildRunView(report, readMoves()[runId]) : null,
+    markdown,
+    delivered: sentOf(rec),
+    deliveryFailures: failuresOf(rec),
+  };
 }
 
 /**
@@ -680,7 +730,7 @@ export async function sendReportRun(
   const report = readRunReport(runId);
   if (!report) return null;
   const d = await deliver(report, channels);
-  noteDelivered(runId, d.sent);
+  noteDelivered(runId, d);
   return d;
 }
 

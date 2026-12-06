@@ -139,7 +139,7 @@ test("정리된 실행: 목록에서 빠지고 상세·보내기·이동은 오�
   assert.equal(svc.getReportRun(half), null, "report.json·report.md 가 모두 없으면 없는 실행으로 본다");
   assert.ok(svc.getReportRun(live)?.report);
   let sent = 0;
-  assert.equal(await svc.sendReportRun(gone, ["email"], async () => ({ sent: { email: String(++sent) }, skipped: {}, errors: [] })), null);
+  assert.equal(await svc.sendReportRun(gone, ["email"], async () => ({ sent: { email: String(++sent) }, skipped: {}, failed: {}, errors: [] })), null);
   assert.equal(sent, 0, "지운 실행은 보내지 않는다");
   assert.throws(() => svc.moveReportEntry(gone, "k", "ai"), /report\.json/);
 });
@@ -174,7 +174,7 @@ test("실행이 끝나면(price 경유) 수집기가 지운 실행의 발송 기
     sleep: async () => {},
     deliver: async (r: DailyReportJson) => {
       delivered.push(r.runId);
-      return { sent: { email: new Date().toISOString() }, skipped: {}, errors: [] };
+      return { sent: { email: new Date().toISOString() }, skipped: {}, failed: {}, errors: [] };
     },
   };
   const a = await svc.runDailyReportJob("schedule", deps);

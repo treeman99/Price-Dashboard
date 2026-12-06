@@ -171,11 +171,23 @@ function entryRow(e: DailyReportEntry): string {
   });
 }
 
-/** 보고서 메일 HTML. 순수 함수 — 발송하지 않는다. */
-export function buildReportEmailHtml(r: DailyReportJson): string {
+/**
+ * 보고서 메일 HTML. 순수 함수 — 발송하지 않는다.
+ * @param opts.smsFailure 같은 회차 문자(iMessage) 발송이 실패했으면 그 사유 — 메일 맨 위에 알린다(문자 대신 메일로라도 알게).
+ */
+export function buildReportEmailHtml(r: DailyReportJson, opts: { smsFailure?: string } = {}): string {
   const c = newItemCount(r);
   const parts: string[] = [];
 
+  if (opts.smsFailure) {
+    parts.push(
+      notice(
+        `<strong>문자(iMessage) 발송 실패</strong> — ${breakLongRuns(escapeHtml(opts.smsFailure.slice(0, 300)))}. ` +
+          "보고서 탭에서 이 보고서를 열고 [문자로 보내기]로 다시 보낼 수 있습니다.",
+        "warn"
+      )
+    );
+  }
   if (!r.ok) {
     parts.push(notice("세 모델이 모두 건너뛰어 이번 보고서를 만들지 못했습니다. 다음 실행이 같은 구간을 다시 수집합니다.", "error"));
   } else if (r.successCount < r.modelCount) {
@@ -310,7 +322,14 @@ export interface DeliveryResult {
   sent: Partial<Record<ReportChannel, string>>;
   /** 건너뛴 채널 → 사유. */
   skipped: Partial<Record<ReportChannel, string>>;
+  /** 보내려다 실패한 채널 → 사유(사람이 읽는 문구, 본문·주소 없음). 발송 기록에 남겨 보고서 탭에 보여 준다. */
+  failed: Partial<Record<ReportChannel, string>>;
   errors: string[];
+}
+
+/** 발송기 오류 → 사유. 발송기가 붙이는 'iMessage 발송 실패:' 머리는 뗀다. */
+function failureReason(e: unknown): string {
+  return ((e as Error)?.message ?? String(e)).replace(/^iMessage 발송 실패:\s*/, "").trim() || "알 수 없는 오류";
 }
 
 /**
@@ -320,30 +339,37 @@ export interface DeliveryResult {
  */
 export async function deliverReport(r: DailyReportJson, opts: { only?: ReportChannel[] } = {}): Promise<DeliveryResult> {
   const ch = reportChannels();
-  const out: DeliveryResult = { sent: {}, skipped: {}, errors: [] };
+  const out: DeliveryResult = { sent: {}, skipped: {}, failed: {}, errors: [] };
   const wanted = (c: ReportChannel) => (opts.only ? opts.only.includes(c) : ch[c].enabled);
+  const label = (c: ReportChannel) => (c === "email" ? "메일" : "문자");
 
-  for (const c of ["email", "imessage"] as const) {
+  // 문자를 먼저 보낸다 — 문자가 실패하면 같은 회차 메일에 그 사실을 실어 사용자가 알 수 있게(2026-12-03 메시지 앱 멈춤 사례).
+  for (const c of ["imessage", "email"] as const) {
     if (!wanted(c)) {
       out.skipped[c] = opts.only ? "이번 발송 대상 아님" : "보고서 탭 알림 꺼짐";
       continue;
     }
     if (!ch[c].ready) {
       out.skipped[c] = ch[c].problem ?? "발송 준비 안 됨";
-      log.warn(`보고서 ${c === "email" ? "메일" : "문자"} 건너뜀 [${r.runId}]: ${out.skipped[c]}`);
+      log.warn(`보고서 ${label(c)} 건너뜀 [${r.runId}]: ${out.skipped[c]}`);
       continue;
     }
     try {
       if (c === "email") {
-        const ok = await senders.mail({ subject: reportSubject(r), html: buildReportEmailHtml(r) });
+        const html = buildReportEmailHtml(r, { smsFailure: out.failed.imessage });
+        const ok = await senders.mail({ subject: reportSubject(r), html });
         if (ok) out.sent.email = new Date().toISOString();
-        else out.errors.push("메일 발송 실패(서버 로그 참고)");
+        else {
+          out.failed.email = "메일 발송 실패(서버 로그 참고)";
+          out.errors.push(out.failed.email);
+        }
       } else {
         await senders.imessage(buildReportSmsText(r));
         out.sent.imessage = new Date().toISOString();
       }
     } catch (e) {
-      const msg = `${c === "email" ? "메일" : "문자"} 발송 예외: ${(e as Error).message}`;
+      out.failed[c] = failureReason(e);
+      const msg = `${label(c)} 발송 예외: ${(e as Error).message}`;
       out.errors.push(msg);
       log.warn(`보고서 ${msg} [${r.runId}]`);
     }
