@@ -353,7 +353,7 @@ export function EventsBoard() {
     }
   }
 
-  // '지난번 본 뒤 신규' — 출처 링크가 있어 화면에 보이는 행사만 센다. 1면도 같은 기준으로 센다.
+  // '지난번 본 뒤 신규' — 출처 링크가 있어 화면에 보이는 행사만 센다.
   const isNew = useNewMarks("events", snap && !loading ? eventsVisibleItems(snap).map((e) => e.id) : null);
 
   if (loading) return <LoadingState />;

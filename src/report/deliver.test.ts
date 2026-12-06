@@ -209,7 +209,7 @@ function videoEntry(over: Partial<DailyReportJson["youtube"][number]["items"][nu
 }
 
 test("메일 본문: 섬네일은 싣지 않는다 — 유튜브 항목·추천 업로드도 뉴스와 같은 기사형 행(제목·메타·요약·링크)", () => {
-  // 섬네일은 화면(보고서 탭·1면)에서만 보여 준다. 메일은 Gmail 잘림 기준(약 102KB)을 넘기 쉬워 뺐다(2026-11-28).
+  // 섬네일은 화면(보고서 탭)에서만 보여 준다. 메일은 Gmail 잘림 기준(약 102KB)을 넘기 쉬워 뺐다(2026-11-28).
   const html = deliver.buildReportEmailHtml(
     sampleReport({
       youtube: [

@@ -2,20 +2,20 @@ import type { EventsSnapshot, ExhibitionItem, FestivalItem, NewsSnapshot, PopupI
 import type { DailyReportEntryView, DailyReportListResponse, DailyReportRunView } from "@shared/report";
 import { exhibitionKey, festivalKey, popupKey, withLinkedItemsOnly } from "@shared/events";
 import { snapshotHealth } from "@/components/SnapshotNotice";
-import { api, type CollectStatus, type DailyReportRunDetail } from "@/lib/api";
+import { api, type CollectStatus } from "@/lib/api";
 
 /**
- * 1면과 '신규' 표시가 함께 쓰는 지면 단위 도구.
+ * '신규' 표시와 탭 줄 수집 실패 점이 함께 쓰는 지면 단위 도구.
  *
  * 항목 식별자와 '화면에 실제로 보이는 목록'의 기준을 여기 한 곳에 둔다. 게시판이 보여 주는 목록과
- * 1면이 세는 목록이 어긋나면, 1면은 '새 소식 3건'이라는데 탭에 가면 '신규'가 없는 일이 생긴다.
+ * '신규'를 세는 목록이 어긋나면, 보이지 않는 항목 때문에 '신규'가 남거나 사라지는 일이 생긴다.
  */
 
 // ── 항목 식별자 ──────────────────────────────────────────────────────────────
 
 /**
  * 보고서 항목: 서버가 준 안정 키(영상 `yt:<ID>`, 기사 정규화 URL). 2026-11-23 뉴스·유튜브 탭을 없애고
- * 보고서 탭 하나로 합치면서 1면·'신규' 표시는 이 키로 센다.
+ * 보고서 탭 하나로 합치면서 '신규' 표시는 이 키로 센다.
  */
 export const reportItemId = (e: DailyReportEntryView) => e.key;
 
@@ -107,10 +107,9 @@ export interface FeedTab<S, T> {
   status: T | null;
 }
 
-/** 보고서 지면: 실행 목록·상태 + 최신 실행 보기(없으면 null). */
+/** 보고서 지면: 실행 목록·상태(실패 판정에 쓴다). */
 export interface ReportFeed {
   overview: DailyReportListResponse;
-  latest: DailyReportRunDetail | null;
 }
 
 export interface Feeds {
@@ -123,9 +122,7 @@ export interface Feeds {
 const orNull = <T,>(p: Promise<T>) => p.catch(() => null);
 
 async function loadReportFeed(): Promise<ReportFeed> {
-  const overview = await api.report();
-  const latestId = overview.runs[0]?.runId;
-  return { overview, latest: latestId ? await orNull(api.reportRun(latestId)) : null };
+  return { overview: await api.report() };
 }
 
 export async function loadFeeds(): Promise<Feeds> {

@@ -11,7 +11,6 @@ import { StockBoard } from "@/components/StockBoard";
 import { HoldingsBoard } from "@/components/HoldingsBoard";
 import { LottoBoard } from "@/components/LottoBoard";
 import { SkillsBoard } from "@/components/SkillsBoard";
-import { FrontPage } from "@/components/FrontPage";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { failedTabs, loadFeeds, type Feeds } from "@/lib/feed";
 import { ModelControl } from "@/components/ModelControl";
@@ -31,15 +30,16 @@ interface TabDef {
   label: string;
   /** 탭 고유색(HEX). 헤더 상단 띠·탭 밑줄·색 사각형, 그리고 CSS 변수 --tab 으로 탭 내부 강조색에 쓴다 */
   color: string;
-  /** null 이면 App 이 직접 그린다(1면 — 다른 탭의 정보·데이터를 넘겨받아야 해서). */
   content: ReactNode;
 }
 
 /**
- * Overview(코드·문서에서는 '1면'이라고도 부른다) — 지난번 본 뒤 각 지면에 새로 들어온 것을 추리는 첫 지면. 주소에 탭이 없으면(북마크) 여기로 연다.
- * 탭 고유색은 잉크다: 신문 1면에는 섹션 색이 없다.
+ * 주소에 탭이 없거나(북마크) 모르는 탭이면 여는 기본 탭.
+ *
+ * ⚠️ 첫 화면이던 Overview(1면 — 지난번 본 뒤 새로 들어온 것을 추린 지면) 탭은 2026-12-06 제거했다.
+ * 사용자 판단으로 쓸모가 없어서다. '신규' 표시와 탭 줄 수집 실패 점은 각 탭에 그대로 남는다.
  */
-const FRONT_TAB_ID = "front";
+const DEFAULT_TAB_ID = "report";
 
 /** 탭 내용 영역(role=tabpanel) id. 탭 버튼의 aria-controls 가 가리킨다. */
 const TAB_PANEL_ID = "tab-panel";
@@ -51,7 +51,6 @@ const TAB_PANEL_ID = "tab-panel";
 // 남은 경로는 robots·약관이 금지하는 크롤링뿐이라 기능을 접었다. 과거 가격 이력은
 // DB(price_points/listings)에 그대로 보존돼 있다.
 const TABS: TabDef[] = [
-  { id: FRONT_TAB_ID, label: "Overview", color: "#1b1a17", content: null },
   // 세 모델 통합 뉴스·유튜브 보고서. 2026-11-23 '뉴스'·'유튜브 소식' 탭을 없애고 이 탭 하나로 합쳤다
   // (수집 설정·영상 제외·본영상·채널 차단·카테고리 이동도 여기서 한다).
   { id: "report", label: "보고서", color: "#4f46e5", content: <ReportBoard /> },
@@ -67,7 +66,7 @@ const TABS: TabDef[] = [
 const DOWNTIME_POLL_MS = 60_000;
 
 /**
- * 1면·탭 줄 실패 점이 지면 데이터를 다시 읽는 주기. 수집은 하루 몇 번뿐이라 길게 두고,
+ * 탭 줄 실패 점이 지면 데이터를 다시 읽는 주기. 수집은 하루 몇 번뿐이라 길게 두고,
  * 대신 탭을 바꿀 때와 창으로 돌아올 때 바로 다시 읽는다.
  */
 const FEEDS_POLL_MS = 5 * 60_000;
@@ -75,11 +74,11 @@ const FEEDS_POLL_MS = 5 * 60_000;
 /** 없어진 탭의 예전 주소(북마크) → 지금 탭. */
 const TAB_ALIASES: Record<string, string> = { news: "report", youtube: "report" };
 
-/** 주소의 #탭id. 없거나 모르는 값이면 1면. */
+/** 주소의 #탭id. 없거나 모르는 값이면 기본 탭. */
 function tabFromHash(): string {
   const raw = decodeURIComponent(window.location.hash.slice(1));
   const id = TAB_ALIASES[raw] ?? raw;
-  return TABS.some((t) => t.id === id) ? id : FRONT_TAB_ID;
+  return TABS.some((t) => t.id === id) ? id : DEFAULT_TAB_ID;
 }
 
 export default function App() {
@@ -87,14 +86,12 @@ export default function App() {
   const activeTab = TABS.find((t) => t.id === active) ?? TABS[0];
 
   /**
-   * 활성 탭을 주소(#report)에 남겨 새로고침·서비스 재시작 뒤에도 그 탭에 머문다. 1면은 주소를 비워 둔다
-   * (북마크 = 1면). 탭 전환마다 방문 기록을 쌓지 않도록 replaceState 를 쓴다 — 뒤로 가기는 대시보드 이전 페이지로.
+   * 활성 탭을 주소(#report)에 남겨 새로고침·서비스 재시작 뒤에도 그 탭에 머문다. 주소에 탭이 없으면(북마크)
+   * 기본 탭으로 연다. 탭 전환마다 방문 기록을 쌓지 않도록 replaceState 를 쓴다 — 뒤로 가기는 대시보드 이전 페이지로.
    */
-  const selectTab = useCallback((id: string, opts?: { scrollTop?: boolean }) => {
+  const selectTab = useCallback((id: string) => {
     setActive(id);
-    const { pathname, search } = window.location;
-    window.history.replaceState(null, "", id === FRONT_TAB_ID ? pathname + search : `#${id}`);
-    if (opts?.scrollTop) window.scrollTo({ top: 0 });
+    window.history.replaceState(null, "", `#${id}`);
   }, []);
 
   /** 탭 줄 방향키(WAI-ARIA tabs, 자동 활성화): ←→ 이웃 탭, Home/End 처음·끝. 옮긴 탭으로 포커스도 옮긴다. */
@@ -112,15 +109,15 @@ export default function App() {
     document.getElementById(`tab-${TABS[next].id}`)?.focus();
   }
 
-  // 주소를 직접 고치거나 #링크(1면의 가운데 클릭 등)로 들어온 경우
+  // 주소를 직접 고치거나 #링크로 들어온 경우
   useEffect(() => {
     const onHash = () => setActive(tabFromHash());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // ── 지면 데이터(1면 + 탭 줄 수집 실패 점) ─────────────────────────────────────
-  // 1면이 아닐 때도 불러 둔다 — 탭 줄의 실패 점은 어느 탭에 있든 보여야 한다.
+  // ── 지면 데이터(탭 줄 수집 실패 점) ───────────────────────────────────────────
+  // 어느 탭에 있든 불러 둔다 — 탭 줄의 실패 점은 어느 탭에서나 보여야 한다.
   const [feeds, setFeeds] = useState<Feeds | null>(null);
   useEffect(() => {
     let alive = true;
@@ -406,11 +403,7 @@ export default function App() {
           />
         )}
         <div role="tabpanel" id={TAB_PANEL_ID} aria-labelledby={`tab-${activeTab.id}`}>
-          {activeTab.id === FRONT_TAB_ID ? (
-            <FrontPage tabs={TABS} feeds={feeds} onOpenTab={(id) => selectTab(id, { scrollTop: true })} />
-          ) : (
-            activeTab.content
-          )}
+          {activeTab.content}
         </div>
       </main>
 
