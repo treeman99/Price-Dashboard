@@ -160,7 +160,7 @@ function ReportDetail({
   const [msg, setMsg] = useState<{ tone: "success" | "error" | "warn"; text: string } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const r = detail.report;
-  // '지난번 본 뒤 신규' — 1면과 같은 기준(숨긴 항목 제외, 항목 키)으로 센다.
+  // '지난번 본 뒤 신규' — 숨긴 항목은 빼고 항목 키로 센다(lib/feed.ts).
   const isNew = useNewMarks("report", r ? reportVisibleItems(r).map(reportItemId) : null);
   const hiddenCount = r ? [...r.news, ...r.youtube].flatMap((s) => s.items).filter(isHiddenEntry).length : 0;
   const ctx: EntryActionsContext = {

@@ -126,7 +126,7 @@ function coverageLine(r: DailyReportJson): string | null {
 }
 
 /**
- * 항목 한 줄 — 뉴스·영상 모두 같은 기사형 행(제목·메타·요약·링크)이다. 영상 섬네일은 화면(보고서 탭·1면)에서만
+ * 항목 한 줄 — 뉴스·영상 모두 같은 기사형 행(제목·메타·요약·링크)이다. 영상 섬네일은 화면(보고서 탭)에서만
  * 보여 주고 메일에는 싣지 않는다 — 보고서 메일이 Gmail 잘림 기준(약 102KB)을 넘기 쉬워서다(2026-11-28 사용자 결정).
  */
 function entryRow(e: DailyReportEntry): string {
