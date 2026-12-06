@@ -164,6 +164,17 @@ export interface DailyReportRunSummary {
   highlights: string[];
   /** price 가 이 실행 결과로 메일·문자를 보냈는지(보낸 채널만). */
   delivered: { email?: string; imessage?: string };
+  /**
+   * 보내려다 실패한 채널(그 뒤 다시 보내 성공하면 지운다). 2026-12-06 부터 기록 — 예전 서버 응답에는 없을 수 있다.
+   * 예: 메시지 앱이 멈춰 문자가 시간 초과로 실패(2026-12-03~04).
+   */
+  deliveryFailures?: DailyReportDeliveryFailures;
+}
+
+/** 채널별 발송 실패 — 시각(ISO)과 사람이 읽는 사유(본문·주소 없음). */
+export interface DailyReportDeliveryFailures {
+  email?: { at: string; reason: string };
+  imessage?: { at: string; reason: string };
 }
 
 /** 메일·문자 채널 상태(화면 표시용). 비밀값·주소는 싣지 않는다. */

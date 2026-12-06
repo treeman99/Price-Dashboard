@@ -1,9 +1,13 @@
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { sendIMessage, IMessageError } from "./imessage.ts";
+import {
+  sendIMessage,
+  IMessageError,
+  __setMessagesHostForTest,
+  type MessagesHost,
+} from "./imessage.ts";
 
-// 실제 발송(osascript)까지 가기 전 입력 검증 단계를 확인한다.
-// osascript 를 부르지 않고 즉시 reject 되는 경로만 테스트(실제 발송은 수동 PoC 로 검증).
+// 실제 발송(osascript)은 하지 않는다. 입력 검증과, 모의 '메시지 앱 호스트'로 시간 초과·복구 흐름만 검증한다.
 
 test("sendIMessage: 수신자 미지정이면 IMessageError", async () => {
   await assert.rejects(() => sendIMessage("본문", ""), IMessageError);
@@ -21,4 +25,219 @@ test("sendIMessage: macOS 가 아니면 IMessageError (darwin 외)", async (t) =
     return;
   }
   await assert.rejects(() => sendIMessage("본문", "+821012345678"), IMessageError);
+});
+
+// ── 모의 메시지 앱 호스트 ────────────────────────────────────────────────────────────────
+
+/** execFile 이 timeout 으로 osascript 를 죽였을 때의 오류 모양(stderr 비어 있음). */
+function timeoutError(script: string, args: string[]): Error {
+  return Object.assign(new Error(`Command failed: osascript -e ${script} ${args.join(" ")}\n`), {
+    killed: true,
+    signal: "SIGTERM",
+    code: null,
+    stderr: "",
+  });
+}
+
+/** osascript 가 AppleScript 오류로 끝났을 때의 오류 모양. */
+function scriptError(stderr: string, args: string[]): Error {
+  return Object.assign(new Error(`Command failed: osascript -e … ${args.join(" ")}\n${stderr}`), {
+    killed: false,
+    signal: null,
+    code: 1,
+    stderr,
+  });
+}
+
+type Step = "ok" | "timeout" | { stderr: string };
+
+interface FakeHost extends MessagesHost {
+  calls: { kind: "send" | "probe"; timeoutMs: number; args: string[] }[];
+  signals: { pid: number; sig: string }[];
+  slept: number[];
+}
+
+/**
+ * sends: 발송 시도마다의 결과, probes: 응답 확인마다의 결과, pids: 실행 중인 메시지 앱,
+ * dieOn: 그 신호를 받으면 프로세스가 끝난다(기본 SIGTERM).
+ */
+function fakeHost(opts: { sends: Step[]; probes?: Step[]; pids?: number[]; dieOn?: "SIGTERM" | "SIGKILL" }): FakeHost {
+  const sends = [...opts.sends];
+  const probes = [...(opts.probes ?? [])];
+  const living = new Set(opts.pids ?? []);
+  const dieOn = opts.dieOn ?? "SIGTERM";
+  const h: FakeHost = {
+    calls: [],
+    signals: [],
+    slept: [],
+    async osascript(script, args, timeoutMs) {
+      const isProbe = args.length === 0;
+      h.calls.push({ kind: isProbe ? "probe" : "send", timeoutMs, args });
+      const step = (isProbe ? probes : sends).shift() ?? "ok";
+      if (step === "ok") return;
+      if (step === "timeout") throw timeoutError(script, args);
+      throw scriptError(step.stderr, args);
+    },
+    async messagesPids() {
+      return [...living];
+    },
+    signal(pid, sig) {
+      if (!living.has(pid)) return false;
+      h.signals.push({ pid, sig });
+      if (sig === dieOn || sig === "SIGKILL") living.delete(pid);
+      return true;
+    },
+    alive(pid) {
+      return living.has(pid);
+    },
+    async sleep(ms) {
+      h.slept.push(ms);
+    },
+  };
+  return h;
+}
+
+const TO = "+821012345678";
+const BODY = "🗞️ IT 보고서 12. 3. 09:00 — 뉴스 45·영상 22\n• 요약 한 줄\nhttp://localhost:7777/#report";
+
+afterEach(() => __setMessagesHostForTest(null));
+
+test("정상: osascript 한 번(20초 제한)으로 끝나고 재시도·응답 확인을 하지 않는다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({ sends: ["ok"] });
+  __setMessagesHostForTest(h);
+  await sendIMessage(BODY, TO);
+  assert.deepEqual(
+    h.calls.map((c) => [c.kind, c.timeoutMs]),
+    [["send", 20_000]]
+  );
+  assert.deepEqual(h.calls[0].args, [TO, BODY], "수신자·본문은 보간 없이 argv 로 넘긴다");
+  assert.equal(h.signals.length, 0);
+});
+
+test(
+  "12/3 재현: 메시지 앱이 멈춰 20초 시간 초과 → 응답 확인도 초과 → 메시지 앱만 종료 후 1회 재발송 성공",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const h = fakeHost({ sends: ["timeout", "ok"], probes: ["timeout"], pids: [84699] });
+    __setMessagesHostForTest(h);
+    await sendIMessage(BODY, TO);
+    assert.deepEqual(
+      h.calls.map((c) => [c.kind, c.timeoutMs]),
+      [
+        ["send", 20_000],
+        ["probe", 10_000],
+        ["send", 60_000],
+      ]
+    );
+    assert.deepEqual(h.signals, [{ pid: 84699, sig: "SIGTERM" }], "SIGTERM 으로 끝나면 SIGKILL 은 보내지 않는다");
+  }
+);
+
+test("SIGTERM 에도 안 끝나는 멈춘 앱은 SIGKILL 로 정리한 뒤 재발송한다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({ sends: ["timeout", "ok"], probes: ["timeout"], pids: [500], dieOn: "SIGKILL" });
+  __setMessagesHostForTest(h);
+  await sendIMessage(BODY, TO);
+  assert.deepEqual(h.signals, [
+    { pid: 500, sig: "SIGTERM" },
+    { pid: 500, sig: "SIGKILL" },
+  ]);
+  assert.equal(h.calls.at(-1)?.kind, "send");
+});
+
+test("응답 확인이 되면(앱은 살아 있음) 메시지 앱을 종료하지 않고 재발송만 한다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({ sends: ["timeout", "ok"], probes: ["ok"], pids: [42] });
+  __setMessagesHostForTest(h);
+  await sendIMessage(BODY, TO);
+  assert.equal(h.signals.length, 0);
+  assert.deepEqual(
+    h.calls.map((c) => c.kind),
+    ["send", "probe", "send"]
+  );
+});
+
+test(
+  "재발송도 실패하면 IMessageError — 원인(시간 초과·재시작)을 적고, 명령·본문·수신자는 오류 문구에 싣지 않는다",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const h = fakeHost({ sends: ["timeout", "timeout"], probes: ["timeout"], pids: [7] });
+    __setMessagesHostForTest(h);
+    const err = await sendIMessage(BODY, TO).then(
+      () => assert.fail("실패해야 한다"),
+      (e: unknown) => e as IMessageError
+    );
+    assert.ok(err instanceof IMessageError);
+    assert.match(err.message, /응답하지 않/);
+    assert.match(err.message, /다시 시작/);
+    assert.equal(err.kind, "timeout");
+    assert.doesNotMatch(err.message, /osascript -e|tell application|on run/, "스크립트 원문을 싣지 않는다");
+    assert.doesNotMatch(err.message, /IT 보고서|요약 한 줄/, "문자 본문을 싣지 않는다");
+    assert.doesNotMatch(err.message, /821012345678/, "수신자 번호를 싣지 않는다");
+    assert.equal(h.calls.filter((c) => c.kind === "send").length, 2, "재발송은 한 번만");
+  }
+);
+
+test("자동화 권한 없음(-1743)은 재시도·앱 종료 없이 바로 권한 안내로 실패한다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({
+    sends: [{ stderr: "execution error: Not authorized to send Apple events to Messages. (-1743)" }],
+    pids: [1],
+  });
+  __setMessagesHostForTest(h);
+  const err = await sendIMessage(BODY, TO).then(
+    () => assert.fail("실패해야 한다"),
+    (e: unknown) => e as IMessageError
+  );
+  assert.equal(err.kind, "permission");
+  assert.match(err.message, /-1743/);
+  assert.match(err.message, /자동화/);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.signals.length, 0);
+});
+
+test("그 밖의 AppleScript 오류는 stderr 마지막 줄만 싣고 재시도하지 않는다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({
+    sends: [{ stderr: "157:203: execution error: 메시지에 오류 발생: participant id \"x\"을(를) 가져올 수 없습니다. (-1728)\n" }],
+  });
+  __setMessagesHostForTest(h);
+  const err = await sendIMessage(BODY, TO).then(
+    () => assert.fail("실패해야 한다"),
+    (e: unknown) => e as IMessageError
+  );
+  assert.equal(err.kind, "script");
+  assert.match(err.message, /-1728/);
+  assert.equal(h.calls.length, 1);
+});
+
+test("앱이 막 종료돼 연결이 끊긴 오류(-609)는 앱 종료 없이 한 번 더 보낸다", { skip: process.platform !== "darwin" }, async () => {
+  const h = fakeHost({ sends: [{ stderr: "execution error: 메시지에 오류 발생: Connection is invalid. (-609)" }, "ok"], pids: [3] });
+  __setMessagesHostForTest(h);
+  await sendIMessage(BODY, TO);
+  assert.deepEqual(
+    h.calls.map((c) => c.kind),
+    ["send", "send"]
+  );
+  assert.equal(h.signals.length, 0);
+});
+
+test("동시에 두 건을 보내도 순서대로 하나씩 osascript 를 부른다(복구가 겹치지 않게)", { skip: process.platform !== "darwin" }, async () => {
+  let active = 0;
+  let maxActive = 0;
+  const h = fakeHost({ sends: ["ok", "ok"] });
+  const base = h.osascript.bind(h);
+  h.osascript = async (s, a, t) => {
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((r) => setTimeout(r, 5));
+    try {
+      return await base(s, a, t);
+    } finally {
+      active--;
+    }
+  };
+  __setMessagesHostForTest(h);
+  await Promise.all([sendIMessage("첫째", TO), sendIMessage("둘째", TO)]);
+  assert.equal(maxActive, 1);
+  assert.deepEqual(
+    h.calls.map((c) => c.args[1]),
+    ["첫째", "둘째"]
+  );
 });

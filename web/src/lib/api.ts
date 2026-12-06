@@ -25,7 +25,7 @@ import type {
 import type { LottoSnapshot } from "@shared/lotto";
 import type { SkillsSnapshot } from "@shared/skills";
 import type { DowntimeEvent, DowntimeView } from "@shared/uptime";
-import type { DailyReportListResponse, DailyReportRunView } from "@shared/report";
+import type { DailyReportDeliveryFailures, DailyReportListResponse, DailyReportRunView } from "@shared/report";
 
 /** 보고서 실행 1건 상세(GET /api/report/runs/:id). 옛 실행은 report 가 null 이고 markdown 원문만 있다. */
 export interface DailyReportRunDetail {
@@ -34,12 +34,16 @@ export interface DailyReportRunDetail {
   report: DailyReportRunView | null;
   markdown: string | null;
   delivered: { email?: string; imessage?: string };
+  /** 보내려다 실패한 채널(다시 보내 성공하면 사라진다). 예전 서버 응답에는 없다. */
+  deliveryFailures?: DailyReportDeliveryFailures;
 }
 
 /** 보고서 '보내기' 결과. */
 export interface DailyReportSendResult {
   sent: { email?: string; imessage?: string };
   skipped: { email?: string; imessage?: string };
+  /** 보내려다 실패한 채널 → 사유. 예전 서버 응답에는 없다. */
+  failed?: { email?: string; imessage?: string };
   errors: string[];
 }
 
