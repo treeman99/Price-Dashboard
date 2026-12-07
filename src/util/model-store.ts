@@ -26,12 +26,21 @@ const STORE_PATH = path.join(path.dirname(config.dbPath), "model.json");
  * ("requires a newer version of Codex")을 돌려주고, 그 실패는 한도/로그인 신호가 아니라서
  * 폴백 없이 그대로 수집 실패가 된다. gpt-6.1-sol 은 codex-cli 0.159.1 부터 인식한다
  * (0.158.0 은 400 "not supported when using Codex with a ChatGPT account", 0.159.0·0.159.2 에서 실측). 모델 ID 를 올릴 때는 `codex --version` 도 같이 올려야 한다.
+ * gpt-6.2-sol 은 codex-cli 0.172.0 에서 실제 취합으로 확인했다(2026-12-07).
+ *
+ * 2026-12-07: gpt-6.2-sol 을 **선택지로만** 추가했다. 기본값(첫 항목)은 gpt-6.1-sol 그대로다 — 보고서 수집은 이미
+ * 6.2 로 바꿨고, 증시·팝업/전시·스킬·설명 생성이 쓰는 공용 기본값은 1주 관찰 뒤 사용자가 대시보드에서 정한다.
  */
 export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [
   {
     id: "gpt-6.1-sol",
     label: "Codex 6.1 Sol",
     description: "기본값 — ChatGPT 정액제 Codex, 못 쓰는 동안만 Opus 5.5로 임시 대체",
+  },
+  {
+    id: "gpt-6.2-sol",
+    label: "Codex 6.2 Sol",
+    description: "최신 Codex 기본 모델 — 검색을 더 많이 해 더 넓게 찾음(ChatGPT 한도를 더 씀), 못 쓰는 동안만 Opus 5.5로 임시 대체",
   },
   {
     id: "claude-opus-5-5",

@@ -34,9 +34,10 @@ test("기본 모델은 목록 첫 항목(Codex 6.1 Sol)", () => {
   assert.equal(FALLBACK_AGENT_MODEL, "claude-opus-5-5");
 });
 
-test("선택지는 Sol(기본) · Opus 5.5(대체)", () => {
+test("선택지는 6.1 Sol(기본) · 6.2 Sol · Opus 5.5(대체)", () => {
   const ids = AGENT_MODEL_OPTIONS.map((o) => o.id);
-  assert.deepEqual(ids, ["gpt-6.1-sol", "claude-opus-5-5"]);
+  // 2026-12-07: 6.2 Sol 은 선택지로만 추가 — 기본값(첫 항목)은 6.1 Sol 그대로(공용 기본 전환은 사용자 결정).
+  assert.deepEqual(ids, ["gpt-6.1-sol", "gpt-6.2-sol", "claude-opus-5-5"]);
   // 대체 모델이 목록에 없으면 임시 대체 중 UI 가 실제 실행 모델을 표시하지 못한다.
   assert.ok(ids.includes(FALLBACK_AGENT_MODEL));
 });

@@ -1,9 +1,8 @@
-import fs from "node:fs";
-import { config } from "../config.ts";
 import { getTabSettings, tabTimeoutMs } from "../settings/tab-settings.ts";
 import { log } from "../util/log.ts";
 import { runAgentQueryText } from "../util/agent-query.ts";
 import { getAgentModel } from "../util/model-store.ts";
+import { applyDateCheck, logVerifySummary, verifyEventDates, type DateCheckResult } from "./date-verify.ts";
 import { MANDATORY_VENUES, type RawCorpus, type RawGroup } from "./gather.ts";
 import type {
   EventsSnapshot,
@@ -141,30 +140,6 @@ function corpusToText(corpus: RawCorpus): string {
   return lines.join("\n");
 }
 
-/** insane-engine 사용 가능 여부 (기능 on + venv python 존재) */
-function engineAvailable(): boolean {
-  return getTabSettings().events.verifyDates && fs.existsSync(config.insaneEngine.python);
-}
-
-/** 큐레이션 프롬프트에 삽입할 '실제 페이지 날짜 검증' 지침 (엔진 가용 시에만) */
-function engineDateCheckBlock(today: string): string {
-  if (!engineAvailable()) return "";
-  const { python, engineDir, maxAttempts } = config.insaneEngine;
-  return `
-실제 페이지 날짜 검증 (insane-engine, 매우 중요):
-- WebFetch가 차단(403/빈 페이지)되거나 행사의 **종료 여부·일자가 불확실하면, Bash로 아래 명령**을 실행해 실제 행사 페이지를 우회 fetch 하라:
-  cd "${engineDir}" && "${python}" -m engine "<행사 페이지 URL>" --no-playwright --max-attempts ${maxAttempts}
-  (성공 시 페이지 HTML이 stdout 으로 출력된다. exit 0=성공 / 1=차단. 그 HTML 안의 "기간/일정/운영" 표기를 읽어 시작/종료일을 확정한다.)
-- **네이버 블로그는 반드시 모바일 본문 URL로 fetch** 하라. \`blog.naver.com/{ID}/{NO}\` 는 빈 iframe 셸(≈수백 B)만 주므로,
-  \`https://m.blog.naver.com/PostView.naver?blogId={ID}&logNo={NO}\` 형태로 바꿔서 호출해야 본문이 나온다.
-- **날짜는 그 행사의 "특정/공식 페이지" 기준**으로 확정하라. "총정리/모음" 글에는 여러 행사 날짜가 섞여 있으니,
-  그 글에서 **해당 행사 이름 바로 옆의 기간**만 취하고, 가능하면 공식/전용 페이지(코엑스·세텍·킨텍스·SCC 등)를 우선한다.
-- 특히 **종료가 의심되는 행사는 반드시 이 명령으로 실제 페이지를 열어 종료일을 확인**하고, **오늘(${today})보다 종료일이 과거이면 출력에서 제외**하라. 모음/블로그 글의 옛 날짜를 그대로 믿지 마라.
-- 카드에 적는 startDate/endDate/period 는 **이렇게 확인한 실제 페이지의 일자와 정확히 일치**해야 한다.
-- 한 번에 과도하게 호출하지 말고(차단 유발), 종료·날짜가 애매한 핵심 행사 위주로 확인하라.
-`;
-}
-
 function buildPrompt(corpus: RawCorpus, today: string): string {
   return `너는 한국 팝업스토어·전시 큐레이터다. 아래 네이버 검색 결과(제목 | 설명 | 링크)는 단서일 뿐,
 대부분 블로그 "총정리/모음" 글이고 **날짜·내용이 부정확**하다. 절대 스니펫의 날짜를 그대로 믿지 마라.
@@ -199,7 +174,9 @@ WebSearch/WebFetch로 **실제 원문·공식 페이지를 직접 열어 검증*
 - **link**: 도메인 루트(예: https://www.coex.co.kr)만 아는 경우엔 link를 null로 둬도 된다(서버가 출처 링크를 자동 보정함).
   임의의 URL은 절대 지어내지 마라.
 - tag 는 서버가 날짜로 자동 계산하니 출력하지 말 것.
-${engineDateCheckBlock(today)}
+- link 에는 **날짜를 확인한 그 페이지**를 적는다. 서버가 그 페이지에서 행사 이름 옆 기간을 다시 확인해, 다르면 원문 기간으로 고치고
+  이미 끝났으면 뺀다.
+
 검색 단서:
 ${corpusToText(corpus)}
 
@@ -393,28 +370,54 @@ function extractJson(text: string): unknown {
 }
 
 /**
+ * 원문 날짜 확인(date-verify.ts)을 돌려 항목 → 결과를 돌려준다. 설정이 꺼졌거나 단계가 통째로 실패하면 빈 Map(지금 결과 그대로).
+ */
+async function checkEventDates(
+  entries: { item: object; name: string }[],
+  date: string
+): Promise<Map<object, DateCheckResult>> {
+  const out = new Map<object, DateCheckResult>();
+  if (!getTabSettings().events.verifyDates || !entries.length) return out;
+  try {
+    const wrapped = entries.map((e) => {
+      const it = e.item as { link: string | null; startDate: string | null; endDate: string | null };
+      return { ref: e.item, name: e.name, link: it.link, startDate: it.startDate, endDate: it.endDate };
+    });
+    const { results, summary } = await verifyEventDates(wrapped, date);
+    for (const w of wrapped) {
+      const r = results.get(w);
+      if (!r) continue;
+      out.set(w.ref, r);
+      if (r.status === "corrected") log.info(`팝업/전시 날짜 교정: ${w.name} — ${r.reason} · ${w.link}`);
+    }
+    logVerifySummary("팝업/전시", summary);
+  } catch (e) {
+    log.warn(`팝업/전시 원문 날짜 확인 실패 → 모델 날짜 그대로 진행: ${(e as Error).message}`);
+  }
+  return out;
+}
+
+/**
  * RawCorpus → EventsSnapshot. Agent SDK LLM 큐레이션(실제 행사 추출·중복제거·검수).
  * 명시적 키가 없어도 Claude Code 로그인 자격증명으로 동작하며, 실패 시에만 원본 폴백.
  */
 export async function curate(corpus: RawCorpus, date: string): Promise<EventsSnapshot> {
   try {
-    // 엔진 가용 시 Bash 허용 → 차단 페이지를 insane-engine 으로 우회 fetch 해 날짜 검증
-    const withEngine = engineAvailable();
+    // 2026-12-07: 예전엔 엔진이 있으면 Bash 를 열고 "insane-engine 으로 우회 fetch 하라"고 시켰지만, 공용 모델인 Codex 는
+    // 셸 명령을 금지해 한 번도 실행되지 않았다(검토 8회 중 0회). 날짜 확인은 수집 뒤 코드(date-verify.ts)가 모델과 무관하게 한다.
     const finalText = await runAgentQueryText(
       buildPrompt(corpus, date),
       {
         // 실제 원문·공식 페이지를 열어 날짜/내용 검증.
         // tools = 가용 도구 제한(그 외 차단 — 외부 페이지 프롬프트 인젝션 방어), allowedTools = 무프롬프트 허용
-        tools: withEngine ? ["WebSearch", "WebFetch", "Bash"] : ["WebSearch", "WebFetch"],
-        allowedTools: withEngine
-          ? ["WebSearch", "WebFetch", "Bash"]
-          : ["WebSearch", "WebFetch"],
+        tools: ["WebSearch", "WebFetch"],
+        allowedTools: ["WebSearch", "WebFetch"],
         permissionMode: "bypassPermissions",
         settingSources: [],
         model: getAgentModel(), // 대시보드에서 고른 수집·큐레이션 공통 모델
-        maxTurns: withEngine ? 60 : 40,
+        maxTurns: 40,
         systemPrompt:
-          "너는 꼼꼼한 팝업/전시 큐레이터다. 스니펫을 믿지 말고 WebSearch/WebFetch(차단 시 Bash로 insane-engine)로 실제 날짜를 검증하고, 이미 종료된 행사는 제외한 뒤, 실제 개별 행사를 중복 없이 추려 마지막에 지정된 JSON 한 개만 출력한다.",
+          "너는 꼼꼼한 팝업/전시 큐레이터다. 스니펫을 믿지 말고 WebSearch/WebFetch로 실제 날짜를 검증하고, 이미 종료된 행사는 제외한 뒤, 실제 개별 행사를 중복 없이 추려 마지막에 지정된 JSON 한 개만 출력한다.",
       },
       // 팝업/전시 전용 예산(기본 20분). 예전엔 공용 `agentQueryTimeoutMs`(60분)를 썼다.
       //
@@ -432,37 +435,60 @@ export async function curate(corpus: RawCorpus, date: string): Promise<EventsSna
     const corpusItems = collectCorpusItems(corpus);
     const corpusLinks = new Set(corpusItems.map((it) => normUrl(it.link)));
 
-    // 필수 전시장 보정: 누락된 전시장은 빈 섹션으로 채움. 종료된 행사는 제외.
+    // 1) 모델 결과 정규화 + 출처 링크 보정. 링크가 없으면 표시하지 않는다(출처(보기) 링크 필수).
     const venuesIn: VenueGroup[] = Array.isArray(p?.exhibitions?.venues) ? p.exhibitions.venues : [];
-    const venues: VenueGroup[] = MANDATORY_VENUES.map((name) => {
+    const venueCands = MANDATORY_VENUES.map((name) => {
       const found = venuesIn.find((v) => v?.name && matchVenue(String(v.name), name));
-      const items = Array.isArray(found?.items)
+      const items: ExhibitionItem[] = Array.isArray(found?.items)
         ? found!.items
             .map(normExhibition(name, date))
             .map((e) => ({ ...e, link: resolveLink(e.title, e.link, corpusLinks, corpusItems) }))
-            .filter((e) => e.link != null) // 출처(보기) 링크 없으면 표시하지 않음
-            .filter((e) => !isEnded(e.endDate, date))
+            .filter((e) => e.link != null)
         : [];
-      return { name, items: dedupeByTitle(items, (x) => x.title).slice(0, 8) };
+      return { name, items };
     });
+    const popupCands: PopupItem[] = (Array.isArray(p?.popups) ? p.popups : [])
+      .map(normPopup(date))
+      .map((e: PopupItem) => ({ ...e, link: resolveLink(e.name, e.link, corpusLinks, corpusItems) }))
+      .filter((e: PopupItem) => e.link != null)
+      .filter((e: PopupItem) => isCapitalArea(`${e.name} ${e.region} ${e.summary}`));
+    const festivalCands: FestivalItem[] = (Array.isArray(p?.festivals) ? p.festivals : [])
+      .map(normFestival(date))
+      .map((e: FestivalItem) => ({ ...e, link: resolveLink(e.name, e.link, corpusLinks, corpusItems) }))
+      .filter((e: FestivalItem) => e.link != null);
+
+    // 2) 원문 날짜 확인(대시보드 '종료 날짜 검증' 설정). 모델과 무관하게 코드가 링크 페이지에서 행사 이름 옆 기간을 다시 본다.
+    //    확인 못 한 항목은 그대로 둔다(fail-open) — 이 단계가 통째로 실패해도 지금까지의 결과로 진행한다.
+    const checks = await checkEventDates(
+      [
+        ...popupCands.map((item) => ({ item, name: item.name })),
+        ...venueCands.flatMap((v) => v.items.map((item) => ({ item, name: item.title }))),
+        ...festivalCands.map((item) => ({ item, name: item.name })),
+      ],
+      date
+    );
+    const fix = <T extends { startDate: string | null; endDate: string | null; period: string; tag: EventTag }>(e: T): T => {
+      const next = applyDateCheck(e, checks.get(e));
+      return next === e ? e : { ...next, tag: computeTag(next.startDate, next.endDate, date) };
+    };
+
+    // 3) 종료 제외 → 중복 제거 → 상한. 필수 전시장은 빈 섹션으로라도 채운다.
+    const venues: VenueGroup[] = venueCands.map(({ name, items }) => ({
+      name,
+      items: dedupeByTitle(
+        items.map(fix).filter((e) => !isEnded(e.endDate, date)),
+        (x) => x.title
+      ).slice(0, 8),
+    }));
 
     const popups = dedupeByTitle(
-      (Array.isArray(p?.popups) ? p.popups : [])
-        .map(normPopup(date))
-        .map((e: PopupItem) => ({ ...e, link: resolveLink(e.name, e.link, corpusLinks, corpusItems) }))
-        .filter((e: PopupItem) => e.link != null) // 출처(보기) 링크 없으면 표시하지 않음
-        .filter((e: PopupItem) => !isEnded(e.endDate, date))
-        .filter((e: PopupItem) => isCapitalArea(`${e.name} ${e.region} ${e.summary}`)),
+      popupCands.map(fix).filter((e) => !isEnded(e.endDate, date)),
       (x: PopupItem) => x.name
     ).slice(0, 20);
 
     // 축제는 전국 대상이라 수도권 필터를 적용하지 않는다.
     const festivals = dedupeByTitle(
-      (Array.isArray(p?.festivals) ? p.festivals : [])
-        .map(normFestival(date))
-        .map((e: FestivalItem) => ({ ...e, link: resolveLink(e.name, e.link, corpusLinks, corpusItems) }))
-        .filter((e: FestivalItem) => e.link != null) // 출처(보기) 링크 없으면 표시하지 않음
-        .filter((e: FestivalItem) => !isEnded(e.endDate, date)),
+      festivalCands.map(fix).filter((e) => !isEnded(e.endDate, date)),
       (x: FestivalItem) => x.name
     ).slice(0, 12);
 

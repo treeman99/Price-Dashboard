@@ -251,6 +251,12 @@ export interface AgentModelSettings {
 
 export type EventTag = "신규" | "종료임박" | "예정" | null;
 
+/**
+ * 서버가 링크 원문에서 날짜를 다시 확인한 결과(src/events/date-verify.ts, 2026-12-07~). 화면은 쓰지 않는다 — 기록·점검용.
+ * confirmed=원문에 같은 기간, corrected=원문 기간으로 고침, unverified=확인 못 함(모델 날짜 그대로). 없으면 확인을 끈 상태.
+ */
+export type EventDateCheck = "confirmed" | "corrected" | "unverified";
+
 export interface PopupItem {
   name: string;
   /** 지역(성수/홍대/여의도/강남/기타 등) */
@@ -269,6 +275,8 @@ export interface PopupItem {
    * 서버가 등장 이력(events-seen.json)으로 계산하며, 프론트는 이 값으로 '신규' 배지를 표시한다.
    */
   isNew?: boolean;
+  /** 원문 날짜 확인 결과(서버 기록용). */
+  dateCheck?: EventDateCheck;
 }
 
 export interface ExhibitionItem {
@@ -282,6 +290,8 @@ export interface ExhibitionItem {
   tag: EventTag;
   /** 약 일주일 이상 없다가 다시(또는 처음) 등장하면 true. 서버가 계산. */
   isNew?: boolean;
+  /** 원문 날짜 확인 결과(서버 기록용). */
+  dateCheck?: EventDateCheck;
 }
 
 export interface VenueGroup {
@@ -302,6 +312,8 @@ export interface FestivalItem {
   tag: EventTag;
   /** 약 일주일 이상 없다가 다시(또는 처음) 등장하면 true. 서버가 계산. */
   isNew?: boolean;
+  /** 원문 날짜 확인 결과(서버 기록용). */
+  dateCheck?: EventDateCheck;
 }
 
 export interface EventsSnapshot {

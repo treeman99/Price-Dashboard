@@ -240,7 +240,7 @@ test("파이프라인: 지난 실행에 경유 주소로 보고된 기사는 원
   const items = rj.news.flatMap((s) => s.items);
   assert.deepEqual(items.map((i) => i.title).sort(), ["못 푼 기사", "새 기사"].sort());
   const fresh = items.find((i) => i.title === "새 기사")!;
-  assert.deepEqual(fresh.foundBy.sort(), ["GPT-6.1 Sol", "Gemini 4 Neon"].sort(), "원래 주소로 두 모델이 묶인다");
+  assert.deepEqual(fresh.foundBy.sort(), ["GPT-6.2 Sol", "Gemini 4 Neon"].sort(), "원래 주소로 두 모델이 묶인다");
   const unresolved = items.find((i) => i.title === "못 푼 기사")!;
   assert.equal(unresolved.sourceDomain, "somewhere.example", "report.json 에 힌트 도메인이 남는다");
   // 체크포인트 파일에는 판정용 확장 키를 쓰지 않는다(이번에 보고한 키만 더해진다)

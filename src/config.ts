@@ -164,13 +164,11 @@ export interface AppConfig {
    */
   verifyListingLinks: boolean;
   naver: { clientId: string; clientSecret: string };
-  /** insane-engine (vendored): 차단 사이트 fetch. 팝업/전시 날짜 검증에 사용 */
-  insaneEngine: {
-    engineDir: string;
-    python: string;
-    maxAttempts: number;
-  };
-  /** 팝업/전시 큐레이션 시 insane-engine 으로 실제 페이지 날짜 검증 on/off. 대시보드 운영 설정(events.verifyDates)의 .env 기본값. */
+  /**
+   * 팝업/전시 수집 뒤 서버가 링크 원문에서 날짜를 다시 확인하는지 on/off(src/events/date-verify.ts — robots.txt 준수,
+   * 우회 없음). 대시보드 운영 설정(events.verifyDates)의 .env 기본값. 2026-12-07 까지는 모델에게 insane-engine 을
+   * Bash 로 돌리게 했지만 Codex 가 셸을 금지해 실행된 적이 없어 코드 검증으로 바꿨다(INSANE_* 설정은 더 이상 읽지 않는다).
+   */
   eventsVerifyDates: boolean;
   anthropicApiKey: string;
   /**
@@ -278,14 +276,6 @@ export const config: AppConfig = {
   naver: {
     clientId: process.env.NAVER_CLIENT_ID?.trim() || "",
     clientSecret: process.env.NAVER_CLIENT_SECRET?.trim() || "",
-  },
-  insaneEngine: {
-    engineDir: process.env.INSANE_ENGINE_DIR?.trim() || path.join(repoRoot, "tools", "insane-engine"),
-    python:
-      process.env.INSANE_PYTHON?.trim() ||
-      path.join(repoRoot, "tools", "insane-engine", ".venv", "bin", "python3"),
-    // fetch 격자 시도 상한(차단 시 무한 에스컬레이션 방지)
-    maxAttempts: int(process.env.INSANE_MAX_ATTEMPTS, 18),
   },
   eventsVerifyDates: bool(process.env.EVENTS_VERIFY_DATES, true),
   anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || "",

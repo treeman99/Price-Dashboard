@@ -56,7 +56,8 @@ export interface AgentQueryDeps {
     prompt: string,
     options: Omit<Options, "abortController">,
     timeoutMs: number,
-    label: string
+    label: string,
+    jsonSchema?: Record<string, unknown>
   ) => Promise<string>;
   recordFallback: (fromModel: string, reason: string) => boolean;
   clearFallback: () => boolean;
@@ -151,6 +152,11 @@ export interface AgentQueryExtra {
    * 바꾸지 않는다"가 계약인 호출부가 쓴다. 대시보드의 평소 수집은 기본값(false)으로 기존 대체를 유지한다.
    */
   strictModel?: boolean;
+  /**
+   * 최종 응답을 이 JSON Schema 로 강제한다(src/util/llm-schemas.ts). **지금은 Gemini(agy) 경로만** 쓴다 — Codex·Claude
+   * 경로는 무시하고 지금처럼 프롬프트의 형식 지시 + 관대 파서로 받는다(형식 오류 이력이 Gemini 에만 있었다, 2026-12-07 검토).
+   */
+  jsonSchema?: Record<string, unknown>;
 }
 
 export async function runAgentQueryText(
@@ -162,7 +168,7 @@ export async function runAgentQueryText(
 ): Promise<string> {
   if (isAntigravityModel(options.model)) {
     // Gemini 는 대체 경로가 없다 — 실패는 그대로 호출부의 실패다.
-    return validateFinalText(await deps.runAntigravity(prompt, options, timeoutMs, label), label);
+    return validateFinalText(await deps.runAntigravity(prompt, options, timeoutMs, label, extra.jsonSchema), label);
   }
   if (!isCodexModel(options.model)) {
     return deps.runClaude(prompt, options, timeoutMs, label);
@@ -172,7 +178,8 @@ export async function runAgentQueryText(
   try {
     finalText = await deps.runCodex(prompt, options, timeoutMs, label);
   } catch (e) {
-    // 가용성 문제(로그인 초기화·CLI 없음·한도·시간 초과)만 대체로 넘긴다.
+    // 가용성 문제(로그인 초기화·CLI 없음·한도·시간 초과·백엔드 연결 실패)만 대체로 넘긴다.
+    // 연결 실패는 runCodexQueryText 가 1분 뒤 한 번 더 시도한 뒤에야 여기로 온다(04:00 증시 펄스 사고).
     // 나머지(프롬프트 오류·파싱 실패 등)는 진짜 실패라 그대로 올린다 — 그것까지 대체로 넘기면
     // Codex 경로의 버그가 Opus 실행에 묻혀 영원히 드러나지 않는다.
     if (extra.strictModel || !isCodexUnavailableError(e)) throw e;

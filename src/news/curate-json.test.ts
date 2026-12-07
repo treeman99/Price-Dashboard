@@ -23,12 +23,17 @@ const RAW = fs.readFileSync(path.join(import.meta.dirname, "..", "report", "fixt
 const WINDOW = windowEndingAt(new Date("2026-11-25T08:11:22Z"), 24);
 const GEMINI = "gemini-4-neon-xhigh";
 
-type Call = { prompt: string; options: { model?: unknown; tools?: unknown; maxTurns?: unknown }; label: string };
+type Call = {
+  prompt: string;
+  options: { model?: unknown; tools?: unknown; maxTurns?: unknown };
+  label: string;
+  jsonSchema?: Record<string, unknown>;
+};
 
 function stub(replies: string[]) {
   const calls: Call[] = [];
-  const reply = async (prompt: string, options: Call["options"], _t: number, label: string) => {
-    calls.push({ prompt, options, label });
+  const reply = async (prompt: string, options: Call["options"], _t: number, label: string, jsonSchema?: Record<string, unknown>) => {
+    calls.push({ prompt, options, label, jsonSchema });
     const r = replies.shift();
     if (r === undefined) throw new Error("예상보다 많은 호출");
     return r;
@@ -93,6 +98,21 @@ test("복구 불가 응답 → 같은 모델·도구 없음·1턴으로 JSON 재
     } finally {
       restore();
     }
+  }
+});
+
+test("Gemini 뉴스 큐레이션은 출력 스키마를 agy 에 넘기고, 재요청도 같은 스키마를 쓴다(2026-12-07 권고 4)", async () => {
+  const fixed = JSON.stringify({ categories: { ai: [] }, notes: null });
+  const { calls, restore } = stub(['{"categories":{"ai":[{"title": tru e}]}}', fixed]);
+  try {
+    await curateNews("2026-11-25", { model: "gemini-4-neon-high", strict: true, window: WINDOW, geekNews: null });
+    assert.equal(calls.length, 2);
+    const schema = calls[0].jsonSchema as { properties?: { categories?: { properties?: Record<string, unknown> } } };
+    assert.ok(schema, "본 호출에 스키마가 있어야 한다");
+    assert.ok(schema.properties?.categories?.properties?.ai, "카테고리 key 가 스키마에 들어간다");
+    assert.deepEqual(calls[1].jsonSchema, calls[0].jsonSchema, "재요청도 같은 스키마");
+  } finally {
+    restore();
   }
 });
 

@@ -23,6 +23,7 @@ import { checkRecency } from "../util/recency.ts";
 import { buildDomainMatcher } from "../news/excluded.ts";
 import { loadNewsReclass } from "../news/reclass.ts";
 import { loadReclass } from "../youtube/reclass.ts";
+import { editorOutputSchema } from "../util/llm-schemas.ts";
 import type { PipelineDeps, RawData, SharedSeedVideo, SourceStatus } from "./pipeline.ts";
 
 /** 편집기 예산: 도구 없는 1턴이지만 항목이 많으면 출력이 길다. */
@@ -174,7 +175,8 @@ export const defaultDeps: PipelineDeps = {
       },
       EDITOR_TIMEOUT_MS,
       `보고서 편집(${spec.model})`,
-      { strictModel: true }
+      // 스키마 강제는 Gemini 가 편집기를 맡을 때만 적용된다(Opus·GPT 는 무시 — AgentQueryExtra.jsonSchema).
+      { strictModel: true, jsonSchema: editorOutputSchema() }
     ),
   // 사용자 취합 제외(보고서 탭에서 만든 기록) — 통합 단계에서 다시 거른다. 사본(state/)을 읽는다.
   exclusions: () => {
