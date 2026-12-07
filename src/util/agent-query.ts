@@ -172,7 +172,8 @@ export async function runAgentQueryText(
   try {
     finalText = await deps.runCodex(prompt, options, timeoutMs, label);
   } catch (e) {
-    // 가용성 문제(로그인 초기화·CLI 없음·한도·시간 초과)만 대체로 넘긴다.
+    // 가용성 문제(로그인 초기화·CLI 없음·한도·시간 초과·백엔드 연결 실패)만 대체로 넘긴다.
+    // 연결 실패는 runCodexQueryText 가 1분 뒤 한 번 더 시도한 뒤에야 여기로 온다(04:00 증시 펄스 사고).
     // 나머지(프롬프트 오류·파싱 실패 등)는 진짜 실패라 그대로 올린다 — 그것까지 대체로 넘기면
     // Codex 경로의 버그가 Opus 실행에 묻혀 영원히 드러나지 않는다.
     if (extra.strictModel || !isCodexUnavailableError(e)) throw e;

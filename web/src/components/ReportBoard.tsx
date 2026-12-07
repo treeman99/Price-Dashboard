@@ -40,7 +40,7 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * '보고서' 탭 — 세 모델(Opus 5.5 · GPT-6.1 Sol · Gemini 4 Neon) 통합 뉴스·유튜브 보고서.
+ * '보고서' 탭 — 세 모델(Opus 5.5 · GPT-6.2 Sol · Gemini 4 Neon) 통합 뉴스·유튜브 보고서.
  *
  * 실행은 서버 스케줄러가 '통합 보고서' 일정(기본 09:00·17:00)마다 봇 홈의 수집기를 돌려 한다. 2026-11-23 부터
  * 뉴스·유튜브 탭은 없고 이 탭이 유일한 화면이다: 실행 목록·모델별 상태·본문(직전 보고 이후 **새 항목만**), 메일·문자 재발송,
@@ -555,7 +555,7 @@ export function ReportBoard() {
       >
         <ScheduleControl tab="report" label="통합 보고서" />
         <MetaDot />
-        <Meta>Opus 5.5 · GPT-6.1 Sol · Gemini 4 Neon</Meta>
+        <Meta>Opus 5.5 · GPT-6.2 Sol · Gemini 4 Neon</Meta>
         {ch && (
           <>
             <MetaDot />

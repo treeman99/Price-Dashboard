@@ -144,7 +144,8 @@ export function isCodexUsageLimitNotice(finalText: string): boolean {
  * 이번 실행만 대체 모델로 살리려면 메시지 문자열 재파싱이 아니라 타입으로 구분되어야 한다.
  *
  * 여기에 해당하는 것은 **Codex 쪽 가용성 문제뿐**이다: 로그인 초기화, CLI 미설치, 정액제 한도
- * 소진. 프롬프트 오류·네트워크 오류 같은 '진짜 실패'는 일반 Error 로 남겨 그대로 실패해야 한다
+ * 소진, 시간 초과, 그리고 **Codex 가 ChatGPT 백엔드에 닿지 못한 연결 실패**(CodexConnectionError).
+ * 프롬프트 오류·응답 해석 실패 같은 '진짜 실패'는 일반 Error 로 남겨 그대로 실패해야 한다
  * — 그것까지 대체로 넘기면 Codex 경로의 버그가 Opus 실행에 묻혀 영원히 드러나지 않는다.
  */
 export class CodexUnavailableError extends Error {
@@ -180,6 +181,101 @@ export class CodexTimeoutError extends CodexUnavailableError {
   constructor(message: string) {
     super(message);
     this.name = "CodexTimeoutError";
+  }
+}
+
+/**
+ * **Codex 가 ChatGPT 백엔드에 닿지 못해** 끝난 실행. 작업 내용과 무관한 가용성 문제라 같은 프롬프트를 조금 뒤에
+ * 다시 보내거나 다른 제공자(Opus)로 살릴 가치가 있다.
+ *
+ * 2026-11-28 부터 매일 04:00 증시 펄스가 이렇게 죽었다(누적 36회, 7월 말~8월에도 거의 매일): Codex 가
+ * `Reconnecting... n/5 (workspace routing discovery failed)` 를 다섯 번씩 두 차례 찍고 19초 만에 code=1 로 끝난다.
+ * 이 문구는 04:00 실행 밖에서는 로그에 한 번도 없고, 그 시각 맥은 깨어 있었으며(pmset: 잠자기 없음) 같은 맥의
+ * 03:00·06:00 Codex 실행은 정상이었다 → ChatGPT 쪽 시각대 장애로 **추정**한다(확증 없음). 예전엔 일반 Error 라
+ * 폴백도 재시도도 없이 실패했고, 펄스의 연속 실패 백오프가 05:00 회차까지 건너뛰게 만들었다.
+ */
+export class CodexConnectionError extends CodexUnavailableError {
+  constructor(message: string) {
+    super(message);
+    this.name = "CodexConnectionError";
+  }
+}
+
+/**
+ * Codex 가 백엔드 연결에 실패했다는 신호(**실패한 실행의 원문에만** 적용).
+ * - `workspace routing discovery failed`, `Reconnecting... 3/5` — 04:00 펄스 실측 문구.
+ * - 나머지는 Codex(reqwest) 가 연결 단계에서 내는 표준 문구들. 정상 큐레이션 본문에 걸면 '네트워크 장애'를 다룬
+ *   기사 요약이 실패로 오인되므로 성공 결과에는 쓰지 않는다(한도 신호와 같은 규칙).
+ */
+const CODEX_CONNECTION_SIGNALS = new RegExp(
+  [
+    "workspace routing discovery failed",
+    "reconnecting\\.{3}\\s*\\d+\\s*/\\s*\\d+",
+    "stream disconnected before completion",
+    "error sending request for url",
+    "failed to lookup address information",
+    "dns error",
+    "connection (?:refused|reset by peer)",
+    "network is unreachable",
+  ].join("|"),
+  "i"
+);
+
+/** 실패 원문의 종류. 한도가 우선이다(한도 통보 직전에 재연결 문구가 섞여도 한도로 본다). */
+export function classifyCodexFailureText(text: string): "limit" | "connection" | "error" {
+  if (isCodexUsageLimitText(text)) return "limit";
+  if (CODEX_CONNECTION_SIGNALS.test(text)) return "connection";
+  return "error";
+}
+
+/** 잡은 예외가 Codex 백엔드 연결 실패인지. */
+export function isCodexConnectionError(e: unknown): e is CodexConnectionError {
+  return e instanceof CodexConnectionError;
+}
+
+/** 연결 실패 뒤 다시 시도하기까지 기다리는 시간. 04:00 실측 실패는 19초 만에 끝났다 — 같은 순간 재시도는 의미가 없다. */
+export const CODEX_CONNECTION_RETRY_DELAY_MS = 60_000;
+/**
+ * 이 시간 안에 끝난 연결 실패만 재시도한다. 연결 단계 실패는 수십 초 안에 끝난다 — 몇 분 일하다 끊긴 실행까지 다시 돌리면
+ * 탭 예산의 두 배를 쓸 수 있어, 그런 경우는 재시도 없이 바로 가용성 오류로 넘긴다(호출부가 폴백).
+ */
+export const CODEX_CONNECTION_RETRY_MAX_ATTEMPT_MS = 2 * 60_000;
+
+export interface ConnectionRetryOptions {
+  label: string;
+  retries?: number;
+  delayMs?: number;
+  maxAttemptMs?: number;
+  wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * 빠르게 끝난 연결 실패(CodexConnectionError)만 잠시 뒤 다시 시도한다. 다른 오류·재시도 소진은 그대로 던진다 —
+ * 연결 실패는 CodexUnavailableError 라 agent-query 가 Opus 로 살린다(strictModel 인 보고서는 그대로 실패로 기록).
+ */
+export async function withCodexConnectionRetry<T>(
+  attempt: (n: number) => Promise<T>,
+  opts: ConnectionRetryOptions
+): Promise<T> {
+  const retries = opts.retries ?? 1;
+  const delayMs = opts.delayMs ?? CODEX_CONNECTION_RETRY_DELAY_MS;
+  const maxAttemptMs = opts.maxAttemptMs ?? CODEX_CONNECTION_RETRY_MAX_ATTEMPT_MS;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  for (let n = 1; ; n++) {
+    const startedAt = now();
+    try {
+      return await attempt(n);
+    } catch (e) {
+      const took = now() - startedAt;
+      if (!isCodexConnectionError(e) || n > retries || took > maxAttemptMs) throw e;
+      log.warn(
+        `${opts.label}: Codex 연결 실패(${Math.round(took / 1000)}초 만에 종료) → ${Math.round(delayMs / 1000)}초 뒤 ` +
+          `재시도 ${n}/${retries} — ${errorPreview((e as Error).message, 200)}`
+      );
+      await wait(delayMs);
+    }
   }
 }
 
@@ -229,7 +325,9 @@ export function isChatGptAuthStatus(text: string): boolean {
 }
 
 /**
- * Codex CLI 인자. Terra + medium 추론은 일상 작업의 균형점이며, 불필요한 하위 에이전트는 끈다.
+ * Codex CLI 인자. 추론은 medium 으로 고정한다 — 모델(기본 gpt-6.1-sol, 보고서 gpt-6.2-sol)과 무관하게 같다.
+ * 2026-12-07 검토에서 실측한 큐레이션 한 번의 추론 토큰은 38~767개로 적어, high 로 올려도 얻을 것이 적고
+ * 정액제 한도만 더 쓴다고 판단했다. 불필요한 하위 에이전트는 끈다.
  * 커스텀 권한 프로필은 빈 작업공간과 런타임 최소 경로만 읽게 해 auth.json 등 홈 디렉터리
  * 비밀 파일을 도구 명령이 읽지 못하게 한다. 네트워크가 필요한 조사는 네이티브 web_search만 쓴다.
  */
@@ -675,8 +773,36 @@ export async function assertCodexReady(
 /**
  * 저장된 Codex CLI의 ChatGPT 로그인을 사용해 실행한다.
  * 실행에 앞서 반드시 assertCodexReady 로 Codex 가용성을 먼저 확인한다.
+ *
+ * 백엔드 연결 실패(CodexConnectionError)로 빨리 끝나면 1분 뒤 한 번 더 시도한다. 재시도는 **남은 예산**
+ * 안에서만 돈다 — 호출부가 준 timeoutMs 를 두 배로 쓰지 않는다. 재시도까지 실패하면 CodexConnectionError 가
+ * 그대로 올라가 agent-query 가 Opus 로 대체한다(모든 탭의 Codex 호출이 이 함수 하나를 지난다).
  */
 export async function runCodexQueryText(
+  prompt: string,
+  options: CodexQueryOptions,
+  timeoutMs: number,
+  label: string
+): Promise<string> {
+  const startedAt = Date.now();
+  return withCodexConnectionRetry(
+    (n) =>
+      n === 1
+        ? runCodexQueryOnce(prompt, options, timeoutMs, label)
+        : runCodexQueryOnce(
+            prompt,
+            options,
+            Math.max(CODEX_CONNECTION_RETRY_MIN_BUDGET_MS, timeoutMs - (Date.now() - startedAt)),
+            `${label}(재시도 ${n - 1})`
+          ),
+    { label }
+  );
+}
+
+/** 재시도가 받는 최소 예산. 남은 예산이 이보다 적어도 연결 확인 정도는 할 수 있게 한다. */
+const CODEX_CONNECTION_RETRY_MIN_BUDGET_MS = 3 * 60_000;
+
+async function runCodexQueryOnce(
   prompt: string,
   options: CodexQueryOptions,
   timeoutMs: number,
@@ -733,9 +859,12 @@ export async function runCodexQueryText(
       parsed.errors.join(" · ") || result.stderr || result.stdout || "상세 오류 없음"
     );
     const fail = (message: string): never => {
-      throw isCodexUsageLimitText(failureText)
+      const kind = classifyCodexFailureText(failureText);
+      throw kind === "limit"
         ? new UsageLimitError(message)
-        : new Error(message);
+        : kind === "connection"
+          ? new CodexConnectionError(message)
+          : new Error(message);
     };
 
     if (result.code !== 0) {

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CodexConnectionError,
   CodexTimeoutError,
   CodexUnavailableError,
+  classifyCodexFailureText,
+  isCodexConnectionError,
+  withCodexConnectionRetry,
   UsageLimitError,
   annotateSleepTaintedFailure,
   assertCodexReady,
@@ -296,4 +300,113 @@ test("타임아웃 메시지는 예산·벽시계·유효 경과를 함께 남�
   assert.match(message, /예산 \d+s/);
   assert.match(message, /벽시계 \d+s/);
   assert.match(message, /유효 \d+s/);
+});
+
+/* ---------------------------------------------------------------------------
+ * 04:00 증시 펄스 연결 실패(2026-11-28~12-06 연속). 원문은 운영 로그 그대로다.
+ * ------------------------------------------------------------------------- */
+
+const PULSE_0400_FAILURE =
+  "Reconnecting... 2/5 (workspace routing discovery failed) · Reconnecting... 3/5 (workspace routing discovery failed) · " +
+  "Reconnecting... 5/5 (workspace routing discovery failed) · workspace routing discovery failed";
+
+test("★ 04:00 펄스의 실패 원문을 연결 실패로 분류한다", () => {
+  assert.equal(classifyCodexFailureText(PULSE_0400_FAILURE), "connection");
+  assert.equal(classifyCodexFailureText("Reconnecting... 1/5"), "connection");
+  assert.equal(
+    classifyCodexFailureText("stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"),
+    "connection"
+  );
+  // 한도가 우선한다 — 한도 통보 직전에 재연결 문구가 섞여도 한도 대기·폴백 규칙을 따른다.
+  assert.equal(
+    classifyCodexFailureText("Reconnecting... 1/5 · You've hit your usage limit. Try again in 2 hours."),
+    "limit"
+  );
+  // 진짜 실패는 그대로 일반 오류다(과잉 폴백 방지).
+  assert.equal(classifyCodexFailureText("invalid_request_error: unknown model gpt-9"), "error");
+  assert.equal(classifyCodexFailureText("상세 오류 없음"), "error");
+});
+
+test("연결 실패는 Codex 가용성 오류다(→ agent-query 폴백 대상)", () => {
+  const e = new CodexConnectionError("x");
+  assert.equal(isCodexConnectionError(e), true);
+  assert.equal(isCodexUnavailableError(e), true);
+  assert.equal(isUsageLimitError(e), false);
+  assert.equal(isCodexConnectionError(new Error("x")), false);
+});
+
+function retryClock() {
+  let t = 0;
+  const waits: number[] = [];
+  return {
+    now: () => t,
+    advance: (ms: number) => {
+      t += ms;
+    },
+    wait: async (ms: number) => {
+      waits.push(ms);
+      t += ms;
+    },
+    waits,
+  };
+}
+
+test("빠르게 끝난 연결 실패는 1분 뒤 한 번만 다시 시도한다", async () => {
+  const clock = retryClock();
+  const calls: number[] = [];
+  const out = await withCodexConnectionRetry(
+    async (n) => {
+      calls.push(n);
+      clock.advance(19_000);
+      if (n === 1) throw new CodexConnectionError(PULSE_0400_FAILURE);
+      return "ok";
+    },
+    { label: "테스트", wait: clock.wait, now: clock.now }
+  );
+  assert.equal(out, "ok");
+  assert.deepEqual(calls, [1, 2]);
+  assert.deepEqual(clock.waits, [60_000]);
+});
+
+test("재시도까지 연결 실패면 연결 오류를 그대로 올린다(→ 폴백)", async () => {
+  const clock = retryClock();
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      withCodexConnectionRetry(
+        async () => {
+          calls++;
+          clock.advance(19_000);
+          throw new CodexConnectionError(PULSE_0400_FAILURE);
+        },
+        { label: "테스트", wait: clock.wait, now: clock.now }
+      ),
+    CodexConnectionError
+  );
+  assert.equal(calls, 2);
+});
+
+test("연결 실패가 아니거나 오래 일하다 끊긴 실행은 재시도하지 않는다", async () => {
+  for (const [err, took] of [
+    [new Error("Codex 최종 응답이 없습니다."), 5_000],
+    [new UsageLimitError("한도"), 5_000],
+    [new CodexTimeoutError("시간 초과"), 600_000],
+    // 몇 분 일하다 끊긴 실행을 다시 돌리면 탭 예산을 두 배로 쓴다 — 바로 폴백으로 넘긴다.
+    [new CodexConnectionError("stream disconnected before completion"), 5 * 60_000],
+  ] as const) {
+    const clock = retryClock();
+    let calls = 0;
+    await assert.rejects(() =>
+      withCodexConnectionRetry(
+        async () => {
+          calls++;
+          clock.advance(took);
+          throw err;
+        },
+        { label: "테스트", wait: clock.wait, now: clock.now }
+      )
+    );
+    assert.equal(calls, 1, `${err.name} 은 재시도하지 않아야 한다`);
+    assert.deepEqual(clock.waits, []);
+  }
 });

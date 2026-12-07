@@ -60,7 +60,7 @@ export const SCHEDULE_RULES: Record<ScheduleJobId, JobScheduleRules> = {
     ...MULTI_SLOT_RULES,
     // 세 모델이 동시에 뉴스·유튜브를 모두 조사하는 30분 안팎의 작업이라 '매시간'은 의미가 없다.
     maxTimes: 6,
-    note: "세 모델(Opus 5.5 · GPT-6.1 Sol · Gemini 4 Neon)이 뉴스·유튜브를 함께 조사해 두 탭을 갱신하고, 켜 두면 보고서를 메일·문자로 보냅니다. 한 번에 30분 안팎 걸립니다.",
+    note: "세 모델(Opus 5.5 · GPT-6.2 Sol · Gemini 4 Neon)이 뉴스·유튜브를 함께 조사해 두 탭을 갱신하고, 켜 두면 보고서를 메일·문자로 보냅니다. 한 번에 30분 안팎 걸립니다.",
   },
   stockKr: {
     ...MULTI_SLOT_RULES,

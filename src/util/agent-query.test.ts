@@ -8,7 +8,12 @@ import {
   preview,
   runAgentQueryText,
 } from "./agent-query.ts";
-import { CodexTimeoutError, CodexUnavailableError, UsageLimitError } from "./codex-query.ts";
+import {
+  CodexConnectionError,
+  CodexTimeoutError,
+  CodexUnavailableError,
+  UsageLimitError,
+} from "./codex-query.ts";
 import { FALLBACK_AGENT_MODEL } from "./model-store.ts";
 
 test("isFailureSignal — '성공을 가장한 실패 통보'를 잡아낸다", () => {
@@ -194,6 +199,45 @@ test("Codex 로그인 초기화·한도 소진도 폴백으로 살린다(기존 
     } finally {
       fake.restore();
     }
+  }
+});
+
+test("★ Codex 백엔드 연결 실패(04:00 증시 펄스)는 Opus 로 살린다", async () => {
+  // 2026-11-28 부터 매일 04:00 펄스가 이 오류로 죽었다. 예전엔 일반 Error 라 폴백을 타지 않았다.
+  const msg =
+    "Codex 비정상 종료(code=1, signal=-) — Reconnecting... 5/5 (workspace routing discovery failed)";
+  const fake = withFakeDeps({
+    codex: async () => {
+      throw new CodexConnectionError(msg);
+    },
+  });
+  try {
+    const out = await runAgentQueryText("프롬프트", codexOptions, 600_000, "증시 에이전트[pulse](04:00)");
+    assert.equal(out, '{"fallback":true}');
+    assert.equal(fake.claudeCalls.length, 1);
+    assert.equal(fake.claudeCalls[0].model, FALLBACK_AGENT_MODEL);
+    assert.equal(fake.recorded.length, 1);
+    assert.match(fake.recorded[0].reason, /workspace routing discovery failed/);
+  } finally {
+    fake.restore();
+  }
+});
+
+test("strictModel(보고서)은 연결 실패여도 다른 모델로 바꾸지 않는다", async () => {
+  const fake = withFakeDeps({
+    codex: async () => {
+      throw new CodexConnectionError("Codex 비정상 종료(code=1) — workspace routing discovery failed");
+    },
+  });
+  try {
+    await assert.rejects(
+      () => runAgentQueryText("프롬프트", codexOptions, 600_000, "보고서", { strictModel: true }),
+      CodexConnectionError
+    );
+    assert.equal(fake.claudeCalls.length, 0);
+    assert.equal(fake.recorded.length, 0);
+  } finally {
+    fake.restore();
   }
 });
 

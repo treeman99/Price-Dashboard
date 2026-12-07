@@ -105,7 +105,7 @@ export function ModelControl() {
           <DialogTitle>수집·큐레이션 AI 모델</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             팝업/전시·증시·스킬 랭킹 등 자동 수집과 큐레이션에 쓸 에이전트입니다. 변경하면 다음 수집부터 적용됩니다.
-            뉴스·유튜브는 이 선택과 무관하게 세 모델(Opus 5.5 · GPT-6.1 Sol · Gemini 4 Neon) 통합 보고서로 수집합니다.
+            뉴스·유튜브는 이 선택과 무관하게 세 모델(Opus 5.5 · GPT-6.2 Sol · Gemini 4 Neon) 통합 보고서로 수집합니다.
           </DialogDescription>
         </DialogHeader>
 
