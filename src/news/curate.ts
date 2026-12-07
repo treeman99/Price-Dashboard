@@ -11,6 +11,7 @@ import { fetchGeekNews, type GeekNewsEntry } from "./geeknews.ts";
 import { buildDomainMatcher, excludedDomainsSection, loadExcludedDomains } from "./excluded.ts";
 import { buildNewsReclassSection } from "./reclass.ts";
 import { resolveNewsLinks } from "./resolve-links.ts";
+import { newsOutputSchema } from "../util/llm-schemas.ts";
 import type {
   NewsSnapshot,
   NewsItem,
@@ -189,6 +190,8 @@ export async function curateNews(date: string, opts: CurateNewsOptions = {}): Pr
   }
   const model = opts.model ?? getAgentModel(); // 대시보드에서 고른 수집·큐레이션 공통 모델
   const label = opts.model ? `뉴스 큐레이션(${opts.model})` : "뉴스 큐레이션";
+  // 출력 형식 강제(Gemini 경로만 적용 — src/util/llm-schemas.ts). 프롬프트의 '출력 형식'과 같은 모양이다.
+  const jsonSchema = newsOutputSchema(defs.map((d) => d.key));
   try {
     const finalText = await runAgentQueryText(
       buildPrompt(defs, window, nowLabel(), geekNews, userRules),
@@ -213,7 +216,7 @@ export async function curateNews(date: string, opts: CurateNewsOptions = {}): Pr
       // 그 한 시간이 세마포어를 물고 있어 뒤따르던 유튜브·팝업/전시 슬롯까지 연쇄로 밀렸다.
       tabTimeoutMs("newsMin"),
       label,
-      { strictModel: opts.strict }
+      { strictModel: opts.strict, jsonSchema }
     );
     if (!finalText) {
       if (opts.strict) throw new Error("뉴스 큐레이션 결과가 비어 있습니다.");
@@ -224,7 +227,7 @@ export async function curateNews(date: string, opts: CurateNewsOptions = {}): Pr
     // 실패하면 LlmJsonError(원문 보관)로 던져 보고서가 지금처럼 '오류로 건너뜀 + 사유'를 남긴다.
     const parsed = await parseLlmJsonOrReask(finalText, {
       label,
-      reask: modelJsonReasker(model, label, opts.strict),
+      reask: modelJsonReasker(model, label, opts.strict, jsonSchema),
       shapeHint: '{"categories":{"<카테고리 key>":[기사…]},"notes":string|null}',
     });
     const p = parsed.value as any;

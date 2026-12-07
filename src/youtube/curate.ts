@@ -14,6 +14,7 @@ import { buildDismissMatcher, dismissedHints } from "./dismissed.ts";
 import { buildReclassSection } from "./reclass.ts";
 import { enrichVideos, fetchWatchInfo, filterOutShorts } from "./oembed.ts";
 import { harvestFreshUploads, type RssVideo } from "./channels.ts";
+import { channelDiscoverySchema, youtubeOutputSchema } from "../util/llm-schemas.ts";
 import type {
   YoutubeSnapshot,
   YoutubeVideo,
@@ -518,7 +519,7 @@ ${catList}
       },
       channelDiscoveryTimeoutMs(model), // 근거는 상수 선언부 주석
       label,
-      { strictModel }
+      { strictModel, jsonSchema: channelDiscoverySchema(defs.map((d) => d.key)) }
     );
     // 발굴은 실패해도 추천 채널만으로 진행하므로 재요청 없이 관대한 파싱만 한다.
     const parsed = (await parseLlmJsonOrReask(text, { label })).value as any;
@@ -634,6 +635,8 @@ export async function curateYoutube(date: string, opts: CurateYoutubeOptions = {
     const seedTotal = [...seedByCat.values()].reduce((a, v) => a + v.length, 0);
     log.info(`유튜브 RSS 하베스트 — 확정 신선 후보 ${seedTotal}건(추천+발굴 채널)`);
 
+    // 출력 형식 강제(Gemini 경로만 적용 — src/util/llm-schemas.ts). 프롬프트의 '출력 형식'과 같은 모양이다.
+    const jsonSchema = youtubeOutputSchema(promptDefs.map((d) => d.key));
     const finalText = await runAgentQueryText(
       buildPrompt(promptDefs, today, cutoff, freshHours, nowLabel(), globalBlockedLabels, watchedTitles, buildReclassSection(defs), seedByCat, blockedByCat, dismissHints, promptWindow(window)),
       {
@@ -659,7 +662,7 @@ export async function curateYoutube(date: string, opts: CurateYoutubeOptions = {
       // catch-up 에 넘기는 편이 낫다. 앞단의 채널 발굴·RSS 하베스트까지 합쳐도 20분이면 넉넉하다.
       tabTimeoutMs("youtubeMin"),
       curateLabel,
-      { strictModel: strict }
+      { strictModel: strict, jsonSchema }
     );
     if (!finalText) {
       if (strict) throw new Error("유튜브 큐레이션 결과가 비어 있습니다.");
@@ -669,7 +672,7 @@ export async function curateYoutube(date: string, opts: CurateYoutubeOptions = {
     // 세 모델 공통 관대 파서(src/util/llm-json.ts) — 뉴스와 같은 보강(복구 → 같은 모델 JSON 재출력 1회).
     const parsed = await parseLlmJsonOrReask(finalText, {
       label: curateLabel,
-      reask: modelJsonReasker(model, curateLabel, strict),
+      reask: modelJsonReasker(model, curateLabel, strict, jsonSchema),
       shapeHint: '{"categories":{"<카테고리 key>":[영상…]},"notes":string|null}',
     });
     const p = parsed.value as any;

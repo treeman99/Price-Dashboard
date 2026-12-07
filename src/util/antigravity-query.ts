@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -68,7 +69,17 @@ export function buildAgySettings(allowWeb: boolean): Record<string, unknown> {
   };
 }
 
-export function buildAgyArgs(model: string, prompt: string, settingsPath: string, timeoutMs: number): string[] {
+/**
+ * agy 헤드리스 인자. schemaPath 를 주면 `--json-schema` 로 최종 응답을 그 스키마에 맞춰 내게 한다
+ * (stream-json 에서는 최종 result 에만 적용 — agy 1.5.25 도움말).
+ */
+export function buildAgyArgs(
+  model: string,
+  prompt: string,
+  settingsPath: string,
+  timeoutMs: number,
+  schemaPath?: string
+): string[] {
   return [
     "-p",
     prompt,
@@ -82,7 +93,20 @@ export function buildAgyArgs(model: string, prompt: string, settingsPath: string
     "stream-json",
     "--print-timeout",
     `${Math.max(60, Math.ceil(timeoutMs / 1000))}s`,
+    ...(schemaPath ? ["--json-schema", schemaPath] : []),
   ];
+}
+
+/**
+ * 스키마를 작업 폴더에 파일로 쓰고 경로를 돌려준다. 이름이 내용 해시라 같은 시각에 도는 Gemini 실행들(뉴스·유튜브·발굴)이
+ * 서로의 파일을 덮어쓰지 않는다.
+ */
+export function writeAgySchemaFile(schema: Record<string, unknown>, dir = AGY_WORK_DIR): string {
+  const text = JSON.stringify(schema);
+  const file = path.join(dir, `schema-${createHash("sha1").update(text).digest("hex").slice(0, 16)}.json`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, text, "utf8");
+  return file;
 }
 
 export interface ParsedAgyStream {
@@ -214,12 +238,16 @@ export function loadAgyRedirectHints(conversationId: string | null, brainDir = a
   }
 }
 
-/** agy 헤드리스 1회 실행. 실패는 AntigravityError(limit 여부 포함)로 던진다. */
+/**
+ * agy 헤드리스 1회 실행. 실패는 AntigravityError(limit 여부 포함)로 던진다.
+ * jsonSchema 를 주면 최종 응답을 그 스키마로 강제한다(src/util/llm-schemas.ts).
+ */
 export async function runAntigravityQueryText(
   prompt: string,
   options: AntigravityQueryOptions,
   timeoutMs: number,
-  label: string
+  label: string,
+  jsonSchema?: Record<string, unknown>
 ): Promise<string> {
   const model = String(options.model);
   const toolNames = Array.isArray(options.tools)
@@ -229,10 +257,13 @@ export async function runAntigravityQueryText(
   fs.mkdirSync(AGY_WORK_DIR, { recursive: true });
   const settingsPath = path.join(AGY_WORK_DIR, allowWeb ? "settings-web.json" : "settings-noweb.json");
   fs.writeFileSync(settingsPath, JSON.stringify(buildAgySettings(allowWeb)), "utf8");
+  const schemaPath = jsonSchema ? writeAgySchemaFile(jsonSchema) : undefined;
 
   const started = Date.now();
   const deadline = createDeadline(timeoutMs + 30_000, { label, tickMs: suggestTickMs(timeoutMs) });
-  log.info(`${label}: Antigravity 시작 — ${model}, 웹 ${allowWeb ? "검색·읽기 허용" : "끔"}`);
+  log.info(
+    `${label}: Antigravity 시작 — ${model}, 웹 ${allowWeb ? "검색·읽기 허용" : "끔"}${schemaPath ? ", JSON 스키마 강제" : ""}`
+  );
 
   let stdout = "";
   let stderr = "";
@@ -240,7 +271,7 @@ export async function runAntigravityQueryText(
   let spawnError: Error | null = null;
   try {
     await new Promise<void>((resolve) => {
-      const child = spawn(agyBin(), buildAgyArgs(model, buildAgyPrompt(prompt, options, allowWeb, timeoutMs), settingsPath, timeoutMs), {
+      const child = spawn(agyBin(), buildAgyArgs(model, buildAgyPrompt(prompt, options, allowWeb, timeoutMs), settingsPath, timeoutMs, schemaPath), {
         cwd: AGY_WORK_DIR,
         env: agyEnv(),
         stdio: ["ignore", "pipe", "pipe"],

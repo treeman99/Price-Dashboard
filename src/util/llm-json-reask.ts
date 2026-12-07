@@ -11,7 +11,13 @@ export const JSON_REASK_TIMEOUT_MS = 10 * 60_000;
  * 같은 모델에 'JSON 만 다시 출력'을 보내는 함수(parseLlmJsonOrReask 의 reask). 도구 없이 1턴, 대체 모델 금지 여부는
  * 원 호출과 같게(strictModel) — 보고서에서는 Gemini 를 다른 모델로 바꾸지 않는다.
  */
-export function modelJsonReasker(model: string, label: string, strictModel?: boolean): (prompt: string) => Promise<string> {
+export function modelJsonReasker(
+  model: string,
+  label: string,
+  strictModel?: boolean,
+  /** 원 호출과 같은 출력 스키마(있으면). Gemini 경로에서만 강제된다(AgentQueryExtra.jsonSchema). */
+  jsonSchema?: Record<string, unknown>
+): (prompt: string) => Promise<string> {
   return (prompt) =>
     runAgentQueryText(
       prompt,
@@ -26,6 +32,6 @@ export function modelJsonReasker(model: string, label: string, strictModel?: boo
       },
       JSON_REASK_TIMEOUT_MS,
       `${label} JSON 재요청`,
-      { strictModel }
+      { strictModel, ...(jsonSchema ? { jsonSchema } : {}) }
     );
 }
