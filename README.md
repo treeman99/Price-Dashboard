@@ -133,14 +133,12 @@ curl -s -X PUT localhost:7777/api/schedule -H 'content-type: application/json' \
 - Codex CLI **0.159.1 이상** + ChatGPT 로그인 — **기본 모델(Codex 6.1 Sol)** 이 정액제 크레딧을 쓴다.
   구버전 CLI 는 `gpt-6.1-sol` 에 HTTP 400(`not supported when using Codex with a ChatGPT account`)을 돌려주고,
   이 실패는 한도/로그인 신호가 아니라 임시 대체가 걸리지 않는다 → `npm install -g @openai/codex@latest`
-- (선택) Python 3 — 팝업/전시 날짜 검증(insane-engine)용. `bash tools/insane-engine/setup.sh` 1회 실행
 - 별도 DB 설치 불필요 (Node 내장 SQLite 사용)
 
 ## 빠른 시작 (TL;DR)
 ```bash
 npm install && npm install --prefix web   # 1) 의존성 설치
 cp .env.example .env                       # 2) .env 에 키 입력
-bash tools/insane-engine/setup.sh          # 2-1) (선택) 날짜 검증 엔진 venv 준비
 npm run web:build                          # 3) 프론트 빌드
 npm start                                  # 4) http://localhost:7777 접속
 ```
@@ -169,7 +167,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 |---|---|---|
 | `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | 팝업·전시에 필수 | 네이버 검색 API(webkr/blog). 팝업·전시 원본 코퍼스 = LLM 씨앗 + 링크 진실원 + 폴백. 없으면 그 탭이 빈 화면이 된다(다른 탭은 무관) |
 | `ANTHROPIC_API_KEY` | 선택 | Opus 5.5 큐레이션용. Codex 선택 시에는 불필요 |
-| `EVENTS_VERIFY_DATES` / `INSANE_*` | 선택 | 팝업/전시 날짜 검증(insane-engine). 차단된 실제 페이지를 우회 fetch 해 종료된 행사를 제외. 끄려면 `EVENTS_VERIFY_DATES=false`(**대시보드 설정에서도 변경 가능, 대시보드 값 우선**). 자세한 항목은 `.env.example`/`tools/insane-engine/README.md` |
+| `EVENTS_VERIFY_DATES` | 선택 | 팝업/전시 날짜 검증. 수집 뒤 서버가 링크 원문(robots.txt 준수, 우회 없음)에서 행사 기간을 다시 확인해 고치고 종료된 행사를 제외(확인 못 하면 그대로 둠). 끄려면 `EVENTS_VERIFY_DATES=false`(**대시보드 설정에서도 변경 가능, 대시보드 값 우선**). 2026-12-07 부터 insane-engine(`INSANE_*`)은 쓰지 않는다 |
 | `PORT` | 기본 7777 | 대시보드/API 포트 |
 | `EVENTS_COLLECT_TIME` · `REPORT_COLLECT_TIMES` · `STOCK_KR/US_COLLECT_TIMES` · `STOCK_PULSE_TIMES` | 기본 10:00 · 09:00,17:00 · 08:00 / 18:00 · 장중 매시 | 탭별 자동 수집 시각(로컬). `REPORT_COLLECT_TIMES` 는 뉴스·유튜브를 함께 갱신하는 세 모델 통합 보고서 일정. **대시보드 설정에서도 변경 가능(대시보드 값 우선)** — 화면에서는 요일·격주·매월까지 |
 | `NOTIFY_EMAIL` · `GMAIL_ADDRESS` · `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` · `NOTIFY_IMESSAGE` · `IMESSAGE_TO` | 선택 | 메일(Gmail API OAuth)·문자(iMessage) 전역 스위치·자격. 통합 보고서는 메일·문자('보고서' 탭 '메일로 받기'·'문자로 받기', 기본 꺼짐과 AND), 증시 브리핑·팝업/전시·스킬 랭킹은 **메일만**(각 탭 운영 설정 '메일로 받기', 기본 켜짐과 AND — 정시·보충 실행 때, 증시는 슬롯마다 1회) |
