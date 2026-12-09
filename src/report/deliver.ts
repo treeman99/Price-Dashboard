@@ -12,7 +12,7 @@ import { log } from "../util/log.ts";
 import { getTabSettings } from "../settings/tab-settings.ts";
 import { getGoogleAuthStatus } from "../notify/google-auth.ts";
 import { sendMail } from "../notify/mailer.ts";
-import { sendIMessage } from "../notify/imessage.ts";
+import { IMessageError, sendIMessage, type RestartPolicy } from "../notify/imessage.ts";
 import { escapeHtml, safeHref } from "../notify/html.ts";
 import { linkSite, UNRESOLVED_LINK_LABEL } from "../../shared/redirect-url.ts";
 import {
@@ -172,18 +172,34 @@ function entryRow(e: DailyReportEntry): string {
 }
 
 /**
+ * 정시 보고서 문자가 '다시 보내 볼 만한' 오류(메시지 앱 시간 초과 등)로 실패했을 때 자동 재시도 간격(분, 앞 시도로부터).
+ * 2026-12-08: 같은 회차 안의 즉시 복구까지 실패하면 보고서 실행을 붙잡지 않고 백그라운드에서 이 간격으로 다시 보낸다.
+ */
+export const SMS_RETRY_DELAYS_MIN = [5, 15] as const;
+
+/** 자동 재시도 시각 안내 — "5분·20분 뒤". */
+export function smsRetryScheduleText(delays: readonly number[] = SMS_RETRY_DELAYS_MIN): string {
+  let acc = 0;
+  return `${delays.map((d) => `${(acc += d)}분`).join("·")} 뒤`;
+}
+
+/**
  * 보고서 메일 HTML. 순수 함수 — 발송하지 않는다.
  * @param opts.smsFailure 같은 회차 문자(iMessage) 발송이 실패했으면 그 사유 — 메일 맨 위에 알린다(문자 대신 메일로라도 알게).
+ * @param opts.smsAutoRetry 그 문자를 몇 분 뒤 자동으로 다시 보낼 예정이면 true — 안내 문구에 싣는다.
  */
-export function buildReportEmailHtml(r: DailyReportJson, opts: { smsFailure?: string } = {}): string {
+export function buildReportEmailHtml(r: DailyReportJson, opts: { smsFailure?: string; smsAutoRetry?: boolean } = {}): string {
   const c = newItemCount(r);
   const parts: string[] = [];
 
   if (opts.smsFailure) {
+    const retry = opts.smsAutoRetry
+      ? `${smsRetryScheduleText()} 자동으로 다시 보내 봅니다(성공하면 보고서 탭의 실패 표시가 사라집니다). 그래도 안 되면 `
+      : "";
     parts.push(
       notice(
         `<strong>문자(iMessage) 발송 실패</strong> — ${breakLongRuns(escapeHtml(opts.smsFailure.slice(0, 300)))}. ` +
-          "보고서 탭에서 이 보고서를 열고 [문자로 보내기]로 다시 보낼 수 있습니다.",
+          `${retry}보고서 탭에서 이 보고서를 열고 [문자로 보내기]로 다시 보낼 수 있습니다.`,
         "warn"
       )
     );
@@ -302,12 +318,13 @@ export function buildReportSmsText(r: DailyReportJson, dashboardUrl = reportDash
 
 export interface DeliverySenders {
   mail(opts: { subject: string; html: string }): Promise<boolean>;
-  imessage(text: string): Promise<void>;
+  /** 실패는 IMessageError(retryable 포함)로 던진다. */
+  imessage(text: string, opts?: { restart?: RestartPolicy }): Promise<void>;
 }
 
 const REAL_SENDERS: DeliverySenders = {
   mail: (o) => sendMail(o),
-  imessage: (t) => sendIMessage(t),
+  imessage: (t, o) => sendIMessage(t, undefined, o),
 };
 
 let senders: DeliverySenders = REAL_SENDERS;
@@ -325,6 +342,17 @@ export interface DeliveryResult {
   /** 보내려다 실패한 채널 → 사유(사람이 읽는 문구, 본문·주소 없음). 발송 기록에 남겨 보고서 탭에 보여 준다. */
   failed: Partial<Record<ReportChannel, string>>;
   errors: string[];
+  /** 문자가 '다시 보내 볼 만한' 오류(시간 초과·앱 연결 끊김)로 실패했으면 true — 자동 재시도 대상. */
+  smsRetryable?: boolean;
+}
+
+export interface DeliverOptions {
+  /** 지정하면 그 채널만, 탭 스위치와 무관하게 보낸다(사용자가 화면에서 직접 누른 '보내기'·자동 재시도). */
+  only?: ReportChannel[];
+  /** 문자가 다시 보내 볼 만한 오류로 실패하면 호출자가 몇 분 뒤 자동 재시도한다 — 같은 회차 메일 안내에 싣는다. */
+  smsAutoRetry?: boolean;
+  /** 문자 시간 초과 때 메시지 앱 재시작 기준(자동 재시도는 always). */
+  smsRestart?: RestartPolicy;
 }
 
 /** 발송기 오류 → 사유. 발송기가 붙이는 'iMessage 발송 실패:' 머리는 뗀다. */
@@ -334,10 +362,10 @@ function failureReason(e: unknown): string {
 
 /**
  * 보고서를 메일·문자로 보낸다. **절대 throw 하지 않는다** — 발송 하나가 탭 갱신을 깨면 안 된다.
- * @param only 지정하면 그 채널만, 탭 스위치와 무관하게 보낸다(사용자가 화면에서 직접 누른 '보내기').
+ * @param opts.only 지정하면 그 채널만, 탭 스위치와 무관하게 보낸다(사용자가 화면에서 직접 누른 '보내기').
  *             자격(.env·계정 연결)은 그대로 요구한다.
  */
-export async function deliverReport(r: DailyReportJson, opts: { only?: ReportChannel[] } = {}): Promise<DeliveryResult> {
+export async function deliverReport(r: DailyReportJson, opts: DeliverOptions = {}): Promise<DeliveryResult> {
   const ch = reportChannels();
   const out: DeliveryResult = { sent: {}, skipped: {}, failed: {}, errors: [] };
   const wanted = (c: ReportChannel) => (opts.only ? opts.only.includes(c) : ch[c].enabled);
@@ -356,7 +384,10 @@ export async function deliverReport(r: DailyReportJson, opts: { only?: ReportCha
     }
     try {
       if (c === "email") {
-        const html = buildReportEmailHtml(r, { smsFailure: out.failed.imessage });
+        const html = buildReportEmailHtml(r, {
+          smsFailure: out.failed.imessage,
+          smsAutoRetry: !!(opts.smsAutoRetry && out.smsRetryable),
+        });
         const ok = await senders.mail({ subject: reportSubject(r), html });
         if (ok) out.sent.email = new Date().toISOString();
         else {
@@ -364,11 +395,12 @@ export async function deliverReport(r: DailyReportJson, opts: { only?: ReportCha
           out.errors.push(out.failed.email);
         }
       } else {
-        await senders.imessage(buildReportSmsText(r));
+        await senders.imessage(buildReportSmsText(r), { restart: opts.smsRestart ?? "unresponsive" });
         out.sent.imessage = new Date().toISOString();
       }
     } catch (e) {
       out.failed[c] = failureReason(e);
+      if (c === "imessage" && e instanceof IMessageError && e.retryable) out.smsRetryable = true;
       const msg = `${label(c)} 발송 예외: ${(e as Error).message}`;
       out.errors.push(msg);
       log.warn(`보고서 ${msg} [${r.runId}]`);
