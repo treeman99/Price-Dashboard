@@ -20,7 +20,15 @@ import os from "node:os";
 import path from "node:path";
 import { config } from "../config.ts";
 import { log } from "../util/log.ts";
-import { deliverReport, reportChannels, type DeliveryResult, type ReportChannel } from "./deliver.ts";
+import {
+  deliverReport,
+  reportChannels,
+  smsRetryScheduleText,
+  SMS_RETRY_DELAYS_MIN,
+  type DeliverOptions,
+  type DeliveryResult,
+  type ReportChannel,
+} from "./deliver.ts";
 import { reportEntryKey } from "./output.ts";
 import { applyLinkResolutions, readLinkResolutions } from "./link-resolutions.ts";
 import { loadCategories as loadNewsCategories } from "../news/categories.ts";
@@ -73,7 +81,7 @@ export interface ReportServiceDeps {
   /** 수집기 실행. args 는 수집기 인자(노드·진입 파일 제외). */
   runCollector(args: string[], timeoutMs: number): Promise<CollectorRun>;
   sleep(ms: number): Promise<void>;
-  deliver(r: DailyReportJson): Promise<DeliveryResult>;
+  deliver(r: DailyReportJson, opts?: DeliverOptions): Promise<DeliveryResult>;
 }
 
 function readJson<T>(file: string): T | null {
@@ -187,7 +195,7 @@ const REAL_DEPS: ReportServiceDeps = {
   now: () => new Date(),
   runCollector: spawnCollector,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  deliver: (r) => deliverReport(r),
+  deliver: (r, o) => deliverReport(r, o),
 };
 
 /** stdout 의 마지막 JSON 줄(수집기 결과). */
@@ -376,8 +384,14 @@ async function finishRun(
   // 발송 — 같은 실행은 한 번만(이어받은 실행 포함). 실패만 기록된 실행(보낸 채널 없음)은 예전처럼 '안 보낸 실행'이다.
   if (!Object.keys(sentOf(readDelivery()[runId])).length) {
     if (shouldAutoDeliver(report, getReportLastAttempt())) {
-      const d = await deps.deliver(report);
-      noteDelivered(runId, d);
+      const d = await deps.deliver(report, { smsAutoRetry: true });
+      if (d.smsRetryable && d.failed.imessage) {
+        noteDelivered(runId, {
+          sent: d.sent,
+          failed: { ...d.failed, imessage: `${d.failed.imessage} (${smsRetryScheduleText()} 자동 재시도 예정)` },
+        });
+        startSmsRetries(runId, deps);
+      } else noteDelivered(runId, d);
     } else {
       log.info(`통합 보고서 발송 생략 [${runId}] — ${report.ok ? "새 항목 없음" : "연속 실패(첫 회만 알림)"}`);
     }
@@ -392,6 +406,59 @@ async function finishRun(
     adopted,
     error: report.ok ? null : "세 모델이 모두 건너뛰었습니다(보고서 탭에서 모델별 사유 확인)",
   };
+}
+
+// ── 문자 자동 재시도(2026-12-08) ─────────────────────────────────────────────────────────
+//
+// 정시 보고서 문자가 메시지 앱 시간 초과 같은 '다시 보내 볼 만한' 오류로 같은 회차 즉시 복구까지 실패하면, 보고서 실행은
+// 그대로 끝내고(메일·탭 갱신·LLM 슬롯 반납을 붙잡지 않음) 백그라운드에서 SMS_RETRY_DELAYS_MIN 간격으로 문자만 다시 보낸다.
+// 재시도는 메시지 앱을 늘 재시작하는 기준(restart: always)으로 보낸다. 그사이 사용자가 [문자로 보내기]로 보냈거나 보고서 탭
+// 문자 스위치를 껐으면 멈춘다. 성공하면 실패 표시가 지워지고, 끝까지 실패하면 마지막 사유가 남는다(메일 안내는 이미 나갔다).
+// 서비스가 재시작되면 남은 재시도는 사라진다(실패 표시는 남아 [문자로 보내기]로 보낼 수 있다).
+
+const smsRetries = new Set<Promise<void>>();
+
+function startSmsRetries(runId: string, deps: ReportServiceDeps): void {
+  const p: Promise<void> = smsRetryLoop(runId, deps)
+    .catch((e) => log.warn(`보고서 문자 자동 재시도 예외 [${runId}]: ${(e as Error).message}`))
+    .finally(() => smsRetries.delete(p));
+  smsRetries.add(p);
+}
+
+async function smsRetryLoop(runId: string, deps: ReportServiceDeps): Promise<void> {
+  const delays = SMS_RETRY_DELAYS_MIN;
+  log.info(`보고서 문자 자동 재시도 예약 [${runId}] — ${smsRetryScheduleText()}`);
+  for (let i = 0; i < delays.length; i++) {
+    await deps.sleep(delays[i] * 60_000);
+    const n = `${i + 1}/${delays.length}`;
+    if (readDelivery()[runId]?.imessage) {
+      log.info(`보고서 문자 자동 재시도 ${n} 생략 [${runId}] — 이미 보냈습니다`);
+      return;
+    }
+    if (!reportChannels().imessage.enabled) {
+      log.info(`보고서 문자 자동 재시도 ${n} 생략 [${runId}] — 보고서 탭 문자 알림이 꺼졌습니다`);
+      return;
+    }
+    const report = readRunReport(runId);
+    if (!report) return;
+    const d = await deps.deliver(report, { only: ["imessage"], smsAutoRetry: true, smsRestart: "always" });
+    if (d.sent.imessage) {
+      noteDelivered(runId, d);
+      log.info(`보고서 문자 자동 재시도 ${n} 성공 [${runId}]`);
+      return;
+    }
+    const reason = d.failed.imessage ?? d.skipped.imessage;
+    const last = i === delays.length - 1 || !d.smsRetryable;
+    const next = last ? "더 시도하지 않음 — 보고서 탭 [문자로 보내기]로 다시 보낼 수 있습니다" : `${delays[i + 1]}분 뒤 다시 시도`;
+    if (d.failed.imessage) noteDelivered(runId, { sent: {}, failed: { imessage: `${d.failed.imessage} (자동 재시도 ${n} 실패, ${next})` } });
+    log.warn(`보고서 문자 자동 재시도 ${n} 실패 [${runId}]: ${reason ?? "알 수 없음"} — ${next}`);
+    if (last) return;
+  }
+}
+
+/** 테스트 전용 — 진행 중인 문자 자동 재시도가 모두 끝날 때까지 기다린다. */
+export async function __waitSmsRetriesForTest(): Promise<void> {
+  while (smsRetries.size) await Promise.all([...smsRetries]);
 }
 
 async function execute(trigger: ReportTrigger, startedAt: string, deps: ReportServiceDeps): Promise<DailyReportAttempt> {

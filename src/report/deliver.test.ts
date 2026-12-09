@@ -28,14 +28,17 @@ const order: string[] = [];
 let mailResult = true;
 /** 지정하면 문자 발송기가 이 오류로 실패한다(12/3 처럼 메시지 앱 무응답). */
 let textError: Error | null = null;
+/** 문자 발송기가 받은 재시작 기준. */
+const restarts: (string | undefined)[] = [];
 deliver.__setReportSendersForTest({
   mail: async (o) => {
     order.push("email");
     mails.push(o);
     return mailResult;
   },
-  imessage: async (t) => {
+  imessage: async (t, o) => {
     order.push("imessage");
+    restarts.push(o?.restart);
     if (textError) throw textError;
     texts.push(t);
   },
@@ -70,6 +73,7 @@ beforeEach(() => {
   mails.length = 0;
   texts.length = 0;
   order.length = 0;
+  restarts.length = 0;
   mailResult = true;
   textError = null;
   connected();
@@ -288,4 +292,45 @@ test("문자 실패 사유는 HTML 이스케이프해서 싣는다", () => {
   const html = deliver.buildReportEmailHtml(sampleReport(), { smsFailure: "<b>앱</b> 무응답" });
   assert.match(html, /&lt;b&gt;앱&lt;\/b&gt;/);
   assert.doesNotMatch(html, /<b>앱<\/b>/);
+});
+
+// ── 2026-12-08 자동 재시도 ───────────────────────────────────────────────────────────────
+
+const { IMessageError } = await import("../notify/imessage.ts");
+
+test("문자가 '다시 보내 볼 만한' 오류(시간 초과)로 실패하면 smsRetryable, 정시 발송이면 메일에 자동 재시도 시각을 싣는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  textError = new IMessageError("iMessage 발송 실패: 메시지 앱이 20초 안에 응답하지 않았습니다", "timeout", true);
+  const r = await deliver.deliverReport(sampleReport(), { smsAutoRetry: true });
+  assert.equal(r.smsRetryable, true);
+  assert.ok(r.sent.email);
+  assert.match(mails[0].html, /5분·20분 뒤 자동으로 다시 보내 봅니다/);
+  assert.match(mails[0].html, /문자로 보내기/, "수동 재발송 안내는 그대로");
+  assert.deepEqual(restarts, ["unresponsive"], "정시 발송은 응답 없을 때만 앱을 재시작한다");
+});
+
+test("자동 재시도를 하지 않는 발송(수동)이나 다시 보내도 소용없는 오류는 메일에 자동 재시도 안내가 없다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  textError = new IMessageError("iMessage 발송 실패: 메시지 앱이 20초 안에 응답하지 않았습니다", "timeout", true);
+  await deliver.deliverReport(sampleReport());
+  assert.doesNotMatch(mails[0].html, /자동으로 다시 보내/);
+
+  mails.length = 0;
+  textError = new IMessageError("iMessage 발송 실패: 자동화 권한이 없습니다(-1743)", "permission", false);
+  const r = await deliver.deliverReport(sampleReport(), { smsAutoRetry: true });
+  assert.equal(r.smsRetryable, undefined);
+  assert.match(mails[0].html, /문자\(iMessage\) 발송 실패/);
+  assert.doesNotMatch(mails[0].html, /자동으로 다시 보내/);
+});
+
+test("자동 재시도 발송은 문자만, 재시작 기준(always)을 발송기에 넘긴다", async () => {
+  const r = await deliver.deliverReport(sampleReport(), { only: ["imessage"], smsAutoRetry: true, smsRestart: "always" });
+  assert.ok(r.sent.imessage);
+  assert.deepEqual(order, ["imessage"]);
+  assert.deepEqual(restarts, ["always"]);
+});
+
+test("자동 재시도 시각 안내는 간격을 누적한다", () => {
+  assert.equal(deliver.smsRetryScheduleText([5, 15]), "5분·20분 뒤");
+  assert.equal(deliver.smsRetryScheduleText(), "5분·20분 뒤");
 });

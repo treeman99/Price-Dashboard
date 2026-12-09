@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DailyReportJson } from "../../shared/report.ts";
-import type { DeliveryResult } from "./deliver.ts";
+import type { DeliverOptions, DeliveryResult } from "./deliver.ts";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "report-service-"));
 const DATA = path.join(TMP, "data");
@@ -471,4 +471,135 @@ test("지난 실행의 경유 주소: link-resolutions.json 을 덧씌워 원래
   } finally {
     excluded.removeExcludedDomain("spam.example");
   }
+});
+
+// ── 문자 자동 재시도(2026-12-08 재실패) ────────────────────────────────────────────────────
+
+const { saveTabSettings } = await import("../settings/tab-settings.ts");
+
+/** 정시 회차를 돌리고, deliver 호출(옵션 포함)·sleep 을 기록한다. results 를 차례로 돌려준다. */
+async function runWithDeliveries(
+  results: DeliveryResult[],
+  opts: { beforeRetry?: (i: number, id: string) => void | Promise<void> } = {}
+) {
+  const id = runId();
+  const calls: DeliverOptions[] = [];
+  const slept: number[] = [];
+  const d = deps({
+    collector: async () => {
+      writeRun(id, report(id));
+      return { code: 0, stdout: `${JSON.stringify({ ok: true, runId: id })}\n` };
+    },
+  });
+  d.deps.sleep = async (ms?: number) => {
+    slept.push(ms ?? 0);
+    await opts.beforeRetry?.(slept.length, id);
+  };
+  d.deps.deliver = async (_r: DailyReportJson, o?: DeliverOptions) => {
+    calls.push(o ?? {});
+    return results.shift() ?? { sent: {}, skipped: {}, failed: {}, errors: [] };
+  };
+  await svc.runDailyReportJob("schedule", d.deps);
+  return { id, calls, slept };
+}
+
+const TIMEOUT_REASON = "메시지 앱이 20초 안에 응답하지 않았습니다 — 재발송했지만 실패: 메시지 앱이 60초 안에 응답하지 않았습니다";
+const smsFail = (retryable: boolean, email = true): DeliveryResult => ({
+  sent: email ? { email: "2026-12-08T00:13:57.419Z" } : {},
+  skipped: email ? {} : { email: "이번 발송 대상 아님" },
+  failed: { imessage: TIMEOUT_REASON },
+  errors: ["x"],
+  smsRetryable: retryable,
+});
+const smsOk = (at: string): DeliveryResult => ({ sent: { imessage: at }, skipped: { email: "이번 발송 대상 아님" }, failed: {}, errors: [] });
+
+test("12/8 재현: 정시 회차 문자가 시간 초과로 실패하면 실행은 끝내고, 5분·15분 간격으로 문자만 자동 재시도해 성공하면 실패 표시를 지운다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const { id, calls, slept } = await runWithDeliveries([smsFail(true), smsFail(true, false), smsOk("2026-12-08T00:33:00.000Z")]);
+
+  // 실행이 끝난 직후: 메일은 보냈고, 문자 실패 사유에 자동 재시도 예정이 적혀 있다.
+  assert.deepEqual(calls[0], { smsAutoRetry: true }, "정시 발송은 자동 재시도 안내를 메일에 싣게 한다");
+  assert.equal(svc.getReportLastAttempt()?.runId, id, "보고서 실행은 재시도를 기다리지 않고 끝난다");
+
+  await svc.__waitSmsRetriesForTest();
+  assert.deepEqual(slept, [5 * 60_000, 15 * 60_000]);
+  assert.deepEqual(calls.slice(1), [
+    { only: ["imessage"], smsAutoRetry: true, smsRestart: "always" },
+    { only: ["imessage"], smsAutoRetry: true, smsRestart: "always" },
+  ], "재시도는 문자만, 메시지 앱을 늘 재시작하는 기준으로");
+  const row = svc.listReportRuns().find((r) => r.runId === id);
+  assert.equal(row?.delivered.imessage, "2026-12-08T00:33:00.000Z");
+  assert.equal(row?.delivered.email, "2026-12-08T00:13:57.419Z", "메일 기록은 그대로");
+  assert.equal(row?.deliveryFailures, undefined, "재시도가 성공하면 실패 표시가 사라진다");
+});
+
+test("자동 재시도 사이에는 '다음 재시도' 안내가, 끝까지 실패하면 마지막 시도 결과와 수동 발송 안내가 남는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const seen: string[] = [];
+  const { id, calls } = await runWithDeliveries([smsFail(true), smsFail(true, false), smsFail(true, false)], {
+    beforeRetry: (_i, rid) => {
+      seen.push(svc.getReportRun(rid)?.deliveryFailures?.imessage?.reason ?? "");
+    },
+  });
+  await svc.__waitSmsRetriesForTest();
+  assert.equal(calls.length, 3, "첫 발송 + 재시도 2회");
+  assert.match(seen[0], /\(5분·20분 뒤 자동 재시도 예정\)$/, "첫 재시도 전");
+  assert.match(seen[1], /자동 재시도 1\/2 실패, 15분 뒤 다시 시도/, "둘째 재시도 전");
+  const reason = svc.getReportRun(id)?.deliveryFailures?.imessage?.reason ?? "";
+  assert.match(reason, /자동 재시도 2\/2 실패, 더 시도하지 않음/);
+  assert.match(reason, /문자로 보내기/);
+  assert.equal(svc.getReportRun(id)?.delivered.imessage, undefined);
+  assert.equal(svc.getReportRun(id)?.delivered.email, "2026-12-08T00:13:57.419Z");
+});
+
+test("첫 실패 직후 발송 기록에 '5분·20분 뒤 자동 재시도 예정'을 남긴다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const id = runId();
+  const d = deps({
+    collector: async () => {
+      writeRun(id, report(id));
+      return { code: 0, stdout: `${JSON.stringify({ ok: true, runId: id })}\n` };
+    },
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  d.deps.sleep = () => gate; // 재시도를 멈춰 둔다.
+  d.deps.deliver = async () => smsFail(true);
+  await svc.runDailyReportJob("schedule", d.deps);
+  assert.match(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason ?? "", /\(5분·20분 뒤 자동 재시도 예정\)$/);
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: false } }); // 재시도는 스위치가 꺼진 걸 보고 멈춘다.
+  release();
+  await svc.__waitSmsRetriesForTest();
+});
+
+test("자동 재시도 전에 사용자가 [문자로 보내기]로 보냈으면 재시도하지 않는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const { id, calls, slept } = await runWithDeliveries([smsFail(true)], {
+    // 5분 사이에 사용자가 수동 발송 → 발송 기록에 imessage 가 생긴다.
+    beforeRetry: async (_i, rid) => {
+      await svc.sendReportRun(rid, ["imessage"], async () => smsOk("2026-12-08T00:15:00.000Z"));
+    },
+  });
+  await svc.__waitSmsRetriesForTest();
+  assert.equal(calls.length, 1, "자동 재시도 발송은 없다");
+  assert.equal(slept.length, 1);
+  assert.equal(svc.getReportRun(id)?.delivered.imessage, "2026-12-08T00:15:00.000Z");
+  assert.equal(svc.getReportRun(id)?.deliveryFailures, undefined);
+});
+
+test("다시 보내도 소용없는 문자 실패(권한·스크립트 오류)는 자동 재시도하지 않는다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const { id, calls, slept } = await runWithDeliveries([smsFail(false)]);
+  await svc.__waitSmsRetriesForTest();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(slept, []);
+  assert.equal(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason, TIMEOUT_REASON, "예정 문구 없이 사유만");
+});
+
+test("재시도 결과가 '다시 보내도 소용없는' 실패로 바뀌면 남은 재시도를 멈춘다", async () => {
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
+  const { id, calls } = await runWithDeliveries([smsFail(true), smsFail(false, false)]);
+  await svc.__waitSmsRetriesForTest();
+  assert.equal(calls.length, 2);
+  assert.match(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason ?? "", /자동 재시도 1\/2 실패, 더 시도하지 않음/);
 });
