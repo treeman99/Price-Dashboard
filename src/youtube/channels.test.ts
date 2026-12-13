@@ -6,6 +6,7 @@ import {
   extractChannelId,
   parseRssEntries,
   inWindow,
+  fetchChannelUploadsDetailed,
 } from "./channels.ts";
 
 // 실제 유튜브 RSS(feeds/videos.xml) 마크업 조각 — 합성이 아니라 라이브 응답에서 캡처.
@@ -89,4 +90,23 @@ test("inWindow: cutoff~today 포함 경계", () => {
   assert.ok(inWindow("2026-07-18", "2026-07-11", "2026-07-18")); // today 포함
   assert.ok(!inWindow("2026-07-10", "2026-07-11", "2026-07-18"));
   assert.ok(!inWindow("2026-07-19", "2026-07-11", "2026-07-18"));
+});
+
+test("fetchChannelUploadsDetailed: 실패하면 이유(HTTP 상태·네트워크)를 돌려준다 — 원자료 출처 실패 기록용", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response("Not Found", { status: 404 })) as typeof fetch;
+    assert.deepEqual(await fetchChannelUploadsDetailed("UCx"), { ok: false, videos: [], failure: "HTTP 404" });
+    globalThis.fetch = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    assert.deepEqual(await fetchChannelUploadsDetailed("UCx"), { ok: false, videos: [], failure: "네트워크 — fetch failed" });
+    globalThis.fetch = (async () => new Response(REAL_RSS, { status: 200 })) as typeof fetch;
+    const ok = await fetchChannelUploadsDetailed("UCx");
+    assert.equal(ok.ok, true);
+    assert.equal(ok.failure, undefined);
+    assert.ok(ok.videos.length > 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

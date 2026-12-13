@@ -78,7 +78,8 @@ async function collectRaw(ctx: Parameters<PipelineDeps["collectRaw"]>[0]): Promi
           return;
         }
         const r = await fetchChannelUploadsDetailed(id);
-        fetched.set(q, r.ok ? r : { ...r, error: "RSS 응답 없음" });
+        // 실패 이유(HTTP 상태·시간 초과)를 남긴다 — 12-11~13 17:00 회차에 24개 중 11~17개가 2초 안에 실패했는데 이유가 기록되지 않았다.
+        fetched.set(q, r.ok ? r : { ok: false, videos: [], error: `RSS 응답 없음${r.failure ? ` (${r.failure})` : ""}` });
       })
     );
   }
