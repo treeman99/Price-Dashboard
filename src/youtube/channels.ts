@@ -144,6 +144,11 @@ function cacheKey(query: string): string {
 }
 
 async function fetchText(url: string, timeoutMs = 10_000): Promise<string | null> {
+  return (await fetchTextDetailed(url, timeoutMs)).text;
+}
+
+/** fetchText 와 같지만 실패 이유(HTTP 상태·시간 초과·네트워크)를 함께 돌려준다 — 원자료 출처 실패 기록용. */
+async function fetchTextDetailed(url: string, timeoutMs = 10_000): Promise<{ text: string | null; failure?: string }> {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), timeoutMs);
   try {
@@ -151,10 +156,10 @@ async function fetchText(url: string, timeoutMs = 10_000): Promise<string | null
       signal: ac.signal,
       headers: { "User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9" },
     });
-    if (r.status !== 200) return null;
-    return await r.text();
-  } catch {
-    return null;
+    if (r.status !== 200) return { text: null, failure: `HTTP ${r.status}` };
+    return { text: await r.text() };
+  } catch (e) {
+    return { text: null, failure: ac.signal.aborted ? `시간 초과(${Math.round(timeoutMs / 1000)}초)` : `네트워크 — ${(e as Error).message}` };
   } finally {
     clearTimeout(t);
   }
@@ -204,10 +209,10 @@ export async function fetchChannelUploads(channelId: string): Promise<RssVideo[]
  */
 export async function fetchChannelUploadsDetailed(
   channelId: string
-): Promise<{ ok: boolean; videos: RssVideo[] }> {
-  const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`);
-  if (!xml) return { ok: false, videos: [] };
-  return { ok: true, videos: parseRssEntries(xml) };
+): Promise<{ ok: boolean; videos: RssVideo[]; failure?: string }> {
+  const r = await fetchTextDetailed(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`);
+  if (!r.text) return { ok: false, videos: [], failure: r.failure };
+  return { ok: true, videos: parseRssEntries(r.text) };
 }
 
 /**

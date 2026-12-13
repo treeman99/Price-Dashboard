@@ -21,6 +21,9 @@ const excluded = await import("./excluded.ts");
 const reclass = await import("./reclass.ts");
 const { __setAgentQueryDepsForTest } = await import("../util/agent-query.ts");
 const { curateNews } = await import("./curate.ts");
+// 날짜만 온 기사의 원문 발행 시각 확인(publish-time.ts)이 테스트 중 실제 사이트를 열지 않게 한다 — 이 파일은 그 단계를 보지 않는다.
+const { __setPageTimeFetchForTest } = await import("./publish-time.ts");
+__setPageTimeFetchForTest(async () => ({ ok: false, reason: "robots" }));
 const { localDate } = await import("../util/date.ts");
 
 after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));

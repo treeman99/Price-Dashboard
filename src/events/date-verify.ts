@@ -268,6 +268,10 @@ export function checkDatesInText(ev: DatedEvent, text: string, today: string): D
 /** robots.txt 에서 우리를 가리키는 이름(product token). */
 export const ROBOTS_AGENT = "daily-price-dashboard";
 export const USER_AGENT = `${ROBOTS_AGENT}/1.0 (events date check; personal dashboard)`;
+/** 용도별 정직한 User-Agent(로봇 이름은 같다 — robots.txt 규칙은 ROBOTS_AGENT 로 찾는다). */
+export function politeUserAgent(purpose = "events date check"): string {
+  return `${ROBOTS_AGENT}/1.0 (${purpose}; personal dashboard)`;
+}
 
 interface RobotsRule {
   allow: boolean;
@@ -379,8 +383,17 @@ function decodeBody(buf: Buffer, contentType: string): string {
   }
 }
 
+export interface PoliteFetcherOptions {
+  /** text(기본): 태그를 걷어 낸 본문 · html: 원문 HTML 그대로(메타 태그·JSON-LD 를 읽을 때). */
+  format?: "text" | "html";
+  /** User-Agent 의 용도 표기(기본 "events date check"). */
+  purpose?: string;
+}
+
 /** robots.txt 를 지키는 가져오기. 출처(origin)별 robots 는 한 번만 읽는다. */
-export function createPoliteFetcher(fetchImpl: typeof fetch = fetch) {
+export function createPoliteFetcher(fetchImpl: typeof fetch = fetch, opts: PoliteFetcherOptions = {}) {
+  const ua = politeUserAgent(opts.purpose);
+  const format = opts.format ?? "text";
   const robots = new Map<string, Promise<RobotsRule[] | null>>();
   const rulesFor = (origin: string): Promise<RobotsRule[] | null> => {
     let p = robots.get(origin);
@@ -388,7 +401,7 @@ export function createPoliteFetcher(fetchImpl: typeof fetch = fetch) {
       p = (async () => {
         try {
           const r = await fetchImpl(`${origin}/robots.txt`, {
-            headers: { "User-Agent": USER_AGENT },
+            headers: { "User-Agent": ua },
             redirect: "follow",
             signal: AbortSignal.timeout(6_000),
           });
@@ -419,7 +432,7 @@ export function createPoliteFetcher(fetchImpl: typeof fetch = fetch) {
       let res: Response;
       try {
         res = await fetchImpl(url, {
-          headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+          headers: { "User-Agent": ua, Accept: "text/html,application/xhtml+xml" },
           redirect: "manual", // 옮겨 간 곳의 robots 도 확인하려고 직접 따라간다
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
@@ -434,7 +447,8 @@ export function createPoliteFetcher(fetchImpl: typeof fetch = fetch) {
       const type = res.headers.get("content-type") ?? "";
       if (type && !/html|text/i.test(type)) return { ok: false, reason: "type" };
       const buf = Buffer.from(await res.arrayBuffer());
-      return { ok: true, text: htmlToText(decodeBody(buf.subarray(0, MAX_BODY_BYTES), type)) };
+      const body = decodeBody(buf.subarray(0, MAX_BODY_BYTES), type);
+      return { ok: true, text: format === "html" ? body : htmlToText(body) };
     }
     return { ok: false, reason: "http" };
   };
@@ -466,6 +480,70 @@ export interface VerifyOptions {
   now?: () => number;
 }
 
+export type PageOutcome = FetchOutcome | { ok: false; reason: "budget" | "host-cap" };
+
+export interface PacedFetchOptions {
+  fetchPage: (link: string) => Promise<FetchOutcome>;
+  /** 동시에 여는 사이트 수. 같은 사이트는 한 번에 한 요청. */
+  hostConcurrency?: number;
+  /** 같은 사이트 요청 사이 간격(ms). */
+  perHostGapMs?: number;
+  /** 사이트당 최대 요청 수. */
+  perHostMax?: number;
+  /** 전체 상한(ms, 시작부터). 넘으면 남은 주소는 budget. */
+  budgetMs?: number;
+  wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * 주소 목록을 사이트별로 한 번에 한 요청씩, 간격을 두고 가져온다. 같은 주소는 한 번만. 주소 → 결과 Map(키는 받은 주소 그대로).
+ * 팝업·전시 날짜 확인과 뉴스 발행 시각 확인이 같이 쓴다.
+ */
+export async function fetchPagesPolitely(urls: string[], opts: PacedFetchOptions): Promise<Map<string, PageOutcome>> {
+  const hostConcurrency = opts.hostConcurrency ?? 4;
+  const gap = opts.perHostGapMs ?? 1_000;
+  const perHostMax = opts.perHostMax ?? 25;
+  const budget = opts.budgetMs ?? 150_000;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const startedAt = now();
+
+  const byHost = new Map<string, string[]>();
+  for (const url of new Set(urls)) {
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      /* 잘못된 주소 — fetchPage 가 실패로 돌려준다 */
+    }
+    byHost.set(host, [...(byHost.get(host) ?? []), url]);
+  }
+
+  const pages = new Map<string, PageOutcome>();
+  const hosts = [...byHost.entries()];
+  let next = 0;
+  const worker = async () => {
+    while (next < hosts.length) {
+      const [, list] = hosts[next++];
+      for (let i = 0; i < list.length; i++) {
+        if (i >= perHostMax) {
+          pages.set(list[i], { ok: false, reason: "host-cap" });
+          continue;
+        }
+        if (now() - startedAt > budget) {
+          pages.set(list[i], { ok: false, reason: "budget" });
+          continue;
+        }
+        if (i > 0) await wait(gap);
+        pages.set(list[i], await opts.fetchPage(list[i]).catch(() => ({ ok: false as const, reason: "network" as const })));
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(hostConcurrency, hosts.length) }, worker));
+  return pages;
+}
+
 export interface VerifySummary {
   confirmed: number;
   corrected: number;
@@ -490,46 +568,9 @@ export async function verifyEventDates<T extends DatedEvent>(
   const budget = opts.budgetMs ?? 150_000;
   const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now ?? Date.now;
-  const startedAt = now();
 
-  const byUrl = new Map<string, T[]>();
-  for (const it of items) {
-    if (!it.link) continue;
-    const key = fetchableUrl(it.link);
-    byUrl.set(key, [...(byUrl.get(key) ?? []), it]);
-  }
-  const byHost = new Map<string, string[]>();
-  for (const url of byUrl.keys()) {
-    let host = "";
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      /* 잘못된 주소 — 아래에서 실패로 남는다 */
-    }
-    byHost.set(host, [...(byHost.get(host) ?? []), url]);
-  }
-
-  const pages = new Map<string, FetchOutcome | { ok: false; reason: "budget" | "host-cap" }>();
-  const hosts = [...byHost.entries()];
-  let next = 0;
-  const worker = async () => {
-    while (next < hosts.length) {
-      const [, urls] = hosts[next++];
-      for (let i = 0; i < urls.length; i++) {
-        if (i >= perHostMax) {
-          pages.set(urls[i], { ok: false, reason: "host-cap" });
-          continue;
-        }
-        if (now() - startedAt > budget) {
-          pages.set(urls[i], { ok: false, reason: "budget" });
-          continue;
-        }
-        if (i > 0) await wait(gap);
-        pages.set(urls[i], await fetchPage(urls[i]).catch(() => ({ ok: false as const, reason: "network" as const })));
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(hostConcurrency, hosts.length) }, worker));
+  const urls = [...new Set(items.filter((it) => it.link).map((it) => fetchableUrl(it.link!)))];
+  const pages = await fetchPagesPolitely(urls, { fetchPage, hostConcurrency, perHostGapMs: gap, perHostMax, budgetMs: budget, wait, now });
 
   const results = new Map<T, DateCheckResult>();
   const summary: VerifySummary = { confirmed: 0, corrected: 0, unverified: 0, reasons: {}, pages: 0 };
