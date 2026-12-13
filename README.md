@@ -130,8 +130,8 @@ curl -s -X PUT localhost:7777/api/schedule -H 'content-type: application/json' \
 - (선택) Anthropic Console API 키 — Opus 5.5 큐레이션용
 - `@anthropic-ai/claude-agent-sdk` **0.3.280 이상** — `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다
   (0.1.x 는 HTTP 400 `claude_code_version_too_old`). `npm install` 로 package.json 의 범위를 따라간다
-- Codex CLI **0.159.1 이상** + ChatGPT 로그인 — **기본 모델(Codex 6.1 Sol)** 이 정액제 크레딧을 쓴다.
-  구버전 CLI 는 `gpt-6.1-sol` 에 HTTP 400(`not supported when using Codex with a ChatGPT account`)을 돌려주고,
+- Codex CLI **0.172.0 이상** + ChatGPT 로그인 — **기본 모델(Codex 6.2 Sol, `gpt-6.2-sol`)** 이 정액제 크레딧을 쓴다
+  (0.172.0·0.177.4 에서 실측 확인). 구버전 CLI 는 모르는 모델에 HTTP 400(`requires a newer version of Codex` 등)을 돌려주고,
   이 실패는 한도/로그인 신호가 아니라 임시 대체가 걸리지 않는다 → `npm install -g @openai/codex@latest`
 - 별도 DB 설치 불필요 (Node 내장 SQLite 사용)
 
@@ -180,7 +180,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 
 > **세 모델 통합 뉴스·유튜브 보고서(2026-11-22, 탭 통합 2026-11-23)**: '뉴스'·'유튜브 소식' 탭은 없고 **'보고서' 탭** 하나다.
 > price 스케줄러가 '통합 보고서' 일정(기본 09:00·17:00, 대시보드에서 변경)마다 Orca IT News 봇 홈에 배포된 수집기를 직접
-> 실행해 세 모델(Claude Opus 5.5 · GPT-6.1 Sol · Gemini 4 Neon)로 뉴스·유튜브를 함께 취합·중복 정리한다. 보고서 탭에서
+> 실행해 세 모델(Claude Opus 5.5 · GPT-6.2 Sol · Gemini 4 Neon)로 뉴스·유튜브를 함께 취합·중복 정리한다. 보고서 탭에서
 > 실행 기록·모델별 상태·본문(직전 보고 이후 새 항목)을 보고, '수집 설정'에서 뉴스·유튜브 카테고리(추천 채널·제외 키워드·
 > 지역)·뉴스 제외 사이트·차단 채널·제외 영상을 관리하며, 항목마다 카테고리 이동(다음 실행 분류 학습)·사이트 제외·영상 제외·
 > 본영상·채널 차단·추천 채널을 할 수 있다. 켜 두면 메일·문자로도 받는다(문자는 보고서만 — 증시·팝업/전시·스킬 랭킹은 메일만 보낸다). 수집기 코드는 `src/report/`, 직접 실행은
@@ -195,7 +195,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 > 나머지는 계속 `.env` 를 따른다 — '기본값으로 되돌리기'는 그 항목을 다시 `.env` 로 돌린다.
 > 비밀값·경로·포트는 `.env` 에서만 바꾼다.
 >
-> **AI 에이전트 선택**: 대시보드 상단에서 `Codex 6.1 Sol`(기본) · `Opus 5.5` 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
+> **AI 에이전트 선택**: 대시보드 상단에서 `Codex 6.2 Sol`(기본) · `Codex 6.1 Sol`(이전 세대, 되돌리기용) · `Opus 5.5` 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
 > 뉴스·유튜브는 이 선택과 무관하게 세 모델 통합 보고서가 고정 모델로 수집한다).
 > Codex는 `codex login status`가 `Logged in using ChatGPT`일 때만 실행하며,
 > `OPENAI_API_KEY`/`CODEX_API_KEY`를 전달하거나 API 종량 과금으로 자동 전환하지 않는다.

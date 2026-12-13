@@ -26,21 +26,25 @@ const STORE_PATH = path.join(path.dirname(config.dbPath), "model.json");
  * ("requires a newer version of Codex")을 돌려주고, 그 실패는 한도/로그인 신호가 아니라서
  * 폴백 없이 그대로 수집 실패가 된다. gpt-6.1-sol 은 codex-cli 0.159.1 부터 인식한다
  * (0.158.0 은 400 "not supported when using Codex with a ChatGPT account", 0.159.0·0.159.2 에서 실측). 모델 ID 를 올릴 때는 `codex --version` 도 같이 올려야 한다.
- * gpt-6.2-sol 은 codex-cli 0.172.0 에서 실제 취합으로 확인했다(2026-12-07).
+ * gpt-6.2-sol 은 codex-cli 0.172.0 에서 실제 취합으로 확인했다(2026-12-07). 0.177.4 에서도 확인(2026-12-13).
  *
- * 2026-12-07: gpt-6.2-sol 을 **선택지로만** 추가했다. 기본값(첫 항목)은 gpt-6.1-sol 그대로다 — 보고서 수집은 이미
- * 6.2 로 바꿨고, 증시·팝업/전시·스킬·설명 생성이 쓰는 공용 기본값은 1주 관찰 뒤 사용자가 대시보드에서 정한다.
+ * 2026-12-07: gpt-6.2-sol 을 선택지로만 추가했다(보고서 수집은 이때 6.2 로 바꿈).
+ * 2026-12-13: 사용자 결정("모든 곳에서 모델을 맞춰줘")으로 **기본값(첫 항목)을 gpt-6.2-sol 로** 올렸다 —
+ * 증시·팝업/전시·스킬·설명 생성이 쓰는 공용 기본값도 보고서와 같은 6.2 Sol 이다. 6.2 는 검색을 더 많이 해
+ * ChatGPT 정액제 한도를 더 쓴다(사용자가 알고 정함). 6.3(Astra)은 쓰지 않는다.
+ * gpt-6.1-sol 은 **되돌리기용 선택지로만** 남긴다 — 문제가 생기면 대시보드에서 6.1 을 고르면 된다(코드 배포 없이).
  */
 export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [
   {
-    id: "gpt-6.1-sol",
-    label: "Codex 6.1 Sol",
-    description: "기본값 — ChatGPT 정액제 Codex, 못 쓰는 동안만 Opus 5.5로 임시 대체",
-  },
-  {
     id: "gpt-6.2-sol",
     label: "Codex 6.2 Sol",
-    description: "최신 Codex 기본 모델 — 검색을 더 많이 해 더 넓게 찾음(ChatGPT 한도를 더 씀), 못 쓰는 동안만 Opus 5.5로 임시 대체",
+    description:
+      "기본값 — ChatGPT 정액제 Codex(검색을 더 많이 해 한도를 더 씀), 못 쓰는 동안만 Opus 5.5로 임시 대체",
+  },
+  {
+    id: "gpt-6.1-sol",
+    label: "Codex 6.1 Sol",
+    description: "이전 세대 Codex — 되돌리기용으로 남겨 둔 선택지, 못 쓰는 동안만 Opus 5.5로 임시 대체",
   },
   {
     id: "claude-opus-5-5",
@@ -49,7 +53,7 @@ export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [
   },
 ];
 
-/** 기본 모델 = 목록 첫 항목(Codex 6.1 Sol). */
+/** 기본 모델 = 목록 첫 항목(Codex 6.2 Sol). */
 export const DEFAULT_AGENT_MODEL = AGENT_MODEL_OPTIONS[0].id;
 
 /** 평상시 모델. 저장된 선택이 없을 때의 값이자 UI 의 '기본' 표식. */
