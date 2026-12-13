@@ -66,7 +66,7 @@ test("preview — 개행을 접고 길이를 제한한다", () => {
  * 정상 운영 중에는 절대 안 도는 코드라 "죽었는지" 알 방법이 테스트밖에 없다.
  * ------------------------------------------------------------------------- */
 
-const CODEX_MODEL = "gpt-6.1-sol";
+const CODEX_MODEL = "gpt-6.2-sol"; // 공용 기본 모델(2026-12-13 부터 6.2 Sol)
 const codexOptions = { model: CODEX_MODEL } as Omit<Options, "abortController">;
 
 interface FakeCall {
