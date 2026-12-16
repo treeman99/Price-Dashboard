@@ -13,8 +13,6 @@ import type {
   StockHoldingSummary,
   StockMarket,
 } from "../../shared/types.ts";
-import type { SavetickerItem } from "./saveticker.ts";
-import { savetickerTable } from "./saveticker.ts";
 
 /**
  * 시간당 펄스의 프롬프트와 정규화. **순수 함수만** 둔다(네트워크·전역 상태 없음) —
@@ -60,8 +58,6 @@ export interface PulsePromptInput {
   /** 이 펄스가 귀속되는 슬롯("HH:mm"). */
   slot: string;
   holdings: StockHoldingSummary[];
-  /** 결정론적으로 가져온 세이브티커 속보. */
-  breaking: SavetickerItem[];
   /**
    * 최근 이미 알린 이슈 헤드라인들. 같은 걸 또 내지 말라고 알려주기 위한 것이다.
    * (서버가 지문으로 한 번 더 거르지만, 프롬프트 단계에서 줄이면 토큰과 오탐이 함께 준다.)
@@ -69,6 +65,14 @@ export interface PulsePromptInput {
   recentHeadlines: string[];
 }
 
+/**
+ * 펄스 프롬프트.
+ *
+ * [세이브티커 속보] 구간은 **'속보 0건' 문구를 글자 그대로 고정**해 둔다. 2026-12-16 에 세이브티커
+ * 속보 조회를 뺐다 — 11-17 이후 매 회차 api 호스트 시간 초과·www Cloudflare 챌린지 403 으로 실패해
+ * 늘 0건이었고, 모델은 그동안 이 문구를 받아 웹검색만으로 판정했다. 구간을 지우거나 조사 순서를
+ * 고치면 판정(웹검색 범위·건수)이 달라질 수 있어, 그건 따로 관찰할 프롬프트 변경으로 남긴다.
+ */
 export function buildPulsePrompt(input: PulsePromptInput): string {
   const recent = input.recentHeadlines.length
     ? input.recentHeadlines.map((h) => `- ${h}`).join("\n")
@@ -81,7 +85,7 @@ export function buildPulsePrompt(input: PulsePromptInput): string {
 ${holdingsTable(input.holdings)}
 
 [세이브티커 속보] — 서버가 직접 가져온 **확정 목록**이다. 지어낸 것이 아니니 그대로 신뢰하고 우선 검토하라.
-${savetickerTable(input.breaking)}
+(세이브티커 속보 없음 — 이 소스는 건너뛰고 웹검색 결과만 사용하라.)
 
 [최근 이미 알린 이슈] — 아래와 **같은 사건은 다시 내지 마라.** 상황이 크게 바뀐 경우(강도 상승, 새 사실 추가)만 예외다.
 ${recent}
