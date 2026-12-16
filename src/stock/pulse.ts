@@ -5,14 +5,16 @@ import { runStockAgent, extractJson } from "./agent.ts";
 import { buildPulsePrompt, normalizePulse } from "./pulse-prompt.ts";
 import { decide, isQuietHour, prioritize, type GateCounts } from "./pulse-gate.ts";
 import { gatePulseLanguage } from "./language-gate.ts";
-import { fetchSavetickerNews } from "./saveticker.ts";
 import { summarizeHoldings } from "./holdings.ts";
 import { countPulseSentToday, insertPulseAlert, recentPulseAlerts } from "../db/repo.ts";
 import { pulseThreshold, PULSE_CAPS } from "./pulse-policy.ts";
 import type { PulseRunResult, StockHoldingSummary } from "../../shared/types.ts";
 
 /**
- * 시간당 펄스 오케스트레이션: 보유 조회 → 속보 수집 → 에이전트 판정 → 게이트 → 원장 기록.
+ * 시간당 펄스 오케스트레이션: 보유 조회 → 에이전트 판정(웹검색) → 게이트 → 원장 기록.
+ *
+ * 2026-12-16: 세이브티커 속보 조회를 뺐다. 11-17 이후 매 회차 실패(api 시간 초과·www Cloudflare
+ * 챌린지 403)해 늘 0건이었고 회차당 약 10초를 썼다. 프롬프트는 '속보 0건' 문구 그대로다(pulse-prompt.ts).
  *
  * 2026-11-22: 메일·문자 발송 기능을 제거했다. 예전에는 게이트를 통과한 판정을 iMessage 로 보내고
  * 야간분은 큐에 보류했다가 아침에 묶어 보냈지만, 지금은 **어떤 판정도 발송하지 않는다.** 발송 대상이던
@@ -123,21 +125,17 @@ export async function runPulse(opts: RunPulseOptions): Promise<PulseRunResult> {
       return { ...base, ok: true, error: null };
     }
 
-    // ── 2. 결정론적 속보 (실패해도 계속 — 웹검색만으로 진행) ──
-    const breaking = await fetchSavetickerNews({ withinHours: 6, limit: 20 });
-
-    // ── 3. 최근 이슈 (프롬프트 단계 중복 억제) ──
+    // ── 2. 최근 이슈 (프롬프트 단계 중복 억제) ──
     // 정책 값은 실행 시작 시점에 한 번 읽는다(저장 즉시 반영 + 한 실행 안에서는 일관).
     const policy = getTabSettings().stockPulse;
     const recent = recentPulseAlerts(policy.dedupHours);
     const recentHeadlines = recent.slice(0, RECENT_HEADLINE_LIMIT).map((r) => r.impact.headline);
 
-    // ── 4. 에이전트 판정 ──
+    // ── 3. 에이전트 판정 ──
     const prompt = buildPulsePrompt({
       now: nowLabel(startedAt),
       slot: opts.slot,
       holdings,
-      breaking,
       recentHeadlines,
     });
     const text = await runStockAgent({ mode: "pulse", prompt, label: opts.slot });
@@ -158,7 +156,7 @@ export async function runPulse(opts: RunPulseOptions): Promise<PulseRunResult> {
     // 외국 문자 검사. 게이트·원장·발송이 전부 이 뒤라서 나가는 문구는 모두 여기를 지난다.
     await gatePulseLanguage(parsed, opts.slot);
 
-    // ── 5. 게이트 → 원장 기록(발송 없음) ──
+    // ── 4. 게이트 → 원장 기록(발송 없음) ──
     const counts: GateCounts = countPulseSentToday(date);
     const caps = PULSE_CAPS();
     const threshold = pulseThreshold();
@@ -223,7 +221,7 @@ export async function runPulse(opts: RunPulseOptions): Promise<PulseRunResult> {
     log.info(
       `펄스 완료 [${opts.trigger}] ${opts.slot} — 판정 ${parsed.impacts.length} / ` +
         `기록 ${suppressed}(발송 대상이던 판정 ${muted})` +
-        `${quiet ? " (야간 모드)" : ""} · 속보 ${breaking.length}건 참조`
+        (quiet ? " (야간 모드)" : "")
     );
     return result;
   } catch (e) {

@@ -229,7 +229,6 @@ test("프롬프트에 보유 종목의 손익·기간·메모가 주입된다", 
     now: "2026-07-27 14:00",
     slot: "14:00",
     holdings: [SUMMARY],
-    breaking: [],
     recentHeadlines: [],
   });
   assert.match(p, /엔비디아/);
@@ -243,7 +242,6 @@ test("프롬프트가 매매 행동 지시를 명시적으로 금지한다", () 
     now: "2026-07-27 14:00",
     slot: "14:00",
     holdings: [SUMMARY],
-    breaking: [],
     recentHeadlines: [],
   });
   assert.match(p, /매매 행동을 지시하지 마라/);
@@ -255,10 +253,25 @@ test("최근 이슈가 없으면 '(없음)' 으로 표기한다(빈 칸이면 LL
     now: "2026-07-27 14:00",
     slot: "14:00",
     holdings: [SUMMARY],
-    breaking: [],
     recentHeadlines: [],
   });
   assert.match(p, /\(없음\)/);
+});
+
+test("[세이브티커 속보] 구간은 속보 0건이던 때 문구 그대로다(조회를 뺐어도 프롬프트는 같다)", () => {
+  const p = buildPulsePrompt({
+    now: "2026-07-27 14:00",
+    slot: "14:00",
+    holdings: [SUMMARY],
+    recentHeadlines: [],
+  });
+  assert.ok(
+    p.includes(
+      "\n\n[세이브티커 속보] — 서버가 직접 가져온 **확정 목록**이다. 지어낸 것이 아니니 그대로 신뢰하고 우선 검토하라.\n" +
+        "(세이브티커 속보 없음 — 이 소스는 건너뛰고 웹검색 결과만 사용하라.)\n\n[최근 이미 알린 이슈]"
+    )
+  );
+  assert.match(p, /1\. 위 \[세이브티커 속보\] 중 보유 종목·섹터와 연결되는 건의 \*\*배경과 시장 반응\*\* 확인/);
 });
 
 test("보유 종목이 없으면 그 사실을 프롬프트에 명시한다", () => {
@@ -266,7 +279,6 @@ test("보유 종목이 없으면 그 사실을 프롬프트에 명시한다", ()
     now: "2026-07-27 14:00",
     slot: "14:00",
     holdings: [],
-    breaking: [],
     recentHeadlines: [],
   });
   assert.match(p, /보유 종목이 등록되지 않았습니다/);

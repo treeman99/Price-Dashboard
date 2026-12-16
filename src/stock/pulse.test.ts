@@ -13,8 +13,9 @@ import path from "node:path";
  * - 실행 on/off 는 대시보드 스케줄이 정본이고, 환경 변수(iMessage)로 실행을 막지 않는다.
  *
  * ★ 실제 data/ 를 건드리지 않는다(config 가 import 시점에 DB_PATH 를 읽으므로 먼저 갈아끼운다).
- * ★ 네트워크·LLM 을 막는다: fetch 는 즉시 실패(시세·속보는 실패해도 진행하는 경로),
+ * ★ 네트워크·LLM 을 막는다: fetch 는 즉시 실패(시세는 실패해도 진행하는 경로),
  *   에이전트는 주입한 고정 응답.
+ * ★ 세이브티커 속보는 부르지 않는다(2026-12-16 제거 — 11-17 이후 Cloudflare 차단으로 매번 실패).
  */
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "price-pulse-test-"));
 process.env.DB_PATH = path.join(tmpDir, "price.db");
@@ -29,7 +30,10 @@ const pulseModule = await import("./pulse.ts");
 const { runPulse } = pulseModule;
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async () => {
+/** 펄스가 부르려 한 주소. 세이브티커를 부르지 않는지 본다. */
+const fetchedUrls: string[] = [];
+globalThis.fetch = (async (input: string | URL | Request) => {
+  fetchedUrls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   throw new Error("테스트에서 네트워크 금지");
 }) as typeof fetch;
 
@@ -68,8 +72,11 @@ const AGENT_JSON = JSON.stringify({
 });
 /** 테스트가 바꿔 끼우는 응답. null 이면 AGENT_JSON. */
 let agentReply: ((label: string) => string) | null = null;
-const record = async (_prompt: string, _options: unknown, _timeoutMs: number, label: string) => {
+/** 에이전트가 받은 프롬프트(라벨과 함께). */
+const agentPrompts: { label: string; prompt: string }[] = [];
+const record = async (prompt: string, _options: unknown, _timeoutMs: number, label: string) => {
   agentCalls++;
+  agentPrompts.push({ label, prompt });
   return agentReply ? agentReply(label) : AGENT_JSON;
 };
 const restoreAgent = __setAgentQueryDepsForTest({
@@ -98,6 +105,8 @@ repo.createHolding({
 beforeEach(() => {
   agentCalls = 0;
   agentReply = null;
+  agentPrompts.length = 0;
+  fetchedUrls.length = 0;
   // 조용 시간 창 없음(시작=끝) + 상한 최대 — 같은 날 원장에 쌓인 앞 테스트의 판정(muted 도 상한에 센다)이
   // 다음 테스트를 'capped' 로 만들지 않게 한다. 상한 자체는 아래 전용 테스트가 본다.
   saveTabSettings({
@@ -182,6 +191,26 @@ test("상한: 같은 날 앞서 기록된 muted 판정이 상한을 채우면 �
   const rows = rowsOf("t-cap");
   assert.equal(rows.find((x) => x.impact.symbol === null)?.status, "capped", "거시 상한이 muted 로 이미 찼다");
   assert.equal(rows.find((x) => x.impact.symbol === "AAPL")?.status, "muted");
+});
+
+test("세이브티커 속보를 부르지 않고, 속보 0건 때와 같은 고정 안내로 프롬프트를 만든다", async () => {
+  agentReply = () => JSON.stringify({ impacts: [], notes: null });
+  const r = await runPulse({ slot: "t-no-saveticker", trigger: "test", force: true });
+  assert.equal(r.ok, true);
+  assert.equal(agentCalls, 1, "에이전트 판정은 그대로 1회");
+  assert.deepEqual(
+    fetchedUrls.filter((u) => /saveticker/i.test(u)),
+    [],
+    `세이브티커 호출이 없어야 한다: ${JSON.stringify(fetchedUrls)}`
+  );
+  const prompt = agentPrompts.find((p) => p.label.includes("t-no-saveticker"))?.prompt ?? "";
+  assert.ok(
+    prompt.includes(
+      "[세이브티커 속보] — 서버가 직접 가져온 **확정 목록**이다. 지어낸 것이 아니니 그대로 신뢰하고 우선 검토하라.\n" +
+        "(세이브티커 속보 없음 — 이 소스는 건너뛰고 웹검색 결과만 사용하라.)\n"
+    ),
+    "속보 0건이던 때의 프롬프트 구간이 그대로 들어간다"
+  );
 });
 
 test("보류 플러시(flushPulseQueue)는 더 이상 없다", () => {
