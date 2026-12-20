@@ -186,3 +186,38 @@ test("agy stream-json 에서 대화 ID 를 읽는다(검색 결과 본문은 str
   assert.equal(p.initModel, "gemini-4-neon-xhigh");
   assert.equal(p.tools.length, 1);
 });
+
+test("모델이 한두 글자 틀리게 옮긴 경유 주소는 검색 결과의 실제 주소로 바로잡아 푼다(2026-12-20 미리보기 5건)", async () => {
+  __clearRedirectHintsForTest();
+  // 실제 토큰과 같은 길이·글자 종류의 무작위 문자열
+  const token = (seed: number) => Array.from({ length: 180 }, (_, i) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"[(i * i * 7 + i * seed + seed) % 64]).join("");
+  const A = "AUZIYQ" + token(11);
+  const B = "AUZIYQ" + token(29);
+  rememberRedirectHints(`[1] [newsis.com](${BASE}${A})\n[2] [biz.chosun.com](${BASE}${B})`);
+  const real: Record<string, string> = { [A]: "https://www.newsis.com/view/NISX1", [B]: "https://biz.chosun.com/it/1" };
+  const fetchImpl = (async (u: string | URL | Request) => {
+    const to = real[String(u).slice(BASE.length)];
+    return to ? new Response(null, { status: 302, headers: { location: to } }) : new Response(null, { status: 404 });
+  }) as typeof fetch;
+  const typos = {
+    "한 글자 더": A.slice(0, 90) + "x" + A.slice(90),
+    "한 글자 빠짐": A.slice(0, 120) + A.slice(121),
+    "한 글자 바뀜": A.slice(0, 40) + (A[40] === "q" ? "w" : "q") + A.slice(41),
+  };
+  for (const [why, t] of Object.entries(typos)) {
+    const r = await resolveRedirect(BASE + t, { fetchImpl });
+    assert.equal(r?.url, real[A], why);
+    assert.equal(r?.original, BASE + t);
+    assert.equal(r?.repaired, true);
+  }
+  const many = await resolveRedirects([BASE + typos["한 글자 더"], BASE + B], { fetchImpl });
+  assert.match(summarizeResolutions(many), /원래 주소 2건\(잘못 옮긴 주소 바로잡음 1건\)/);
+  // 여러 군데가 다르거나 모르는 주소는 바로잡지 않는다. 있던 주소가 만료된 경우도 다른 주소로 바꾸지 않는다.
+  const twoPlaces = "z" + A.slice(1, 100) + "zz" + A.slice(102);
+  assert.equal((await resolveRedirect(BASE + twoPlaces, { fetchImpl }))?.how, "failed");
+  delete real[B];
+  const expired = await resolveRedirect(BASE + B, { fetchImpl });
+  assert.equal(expired?.url, null);
+  assert.equal(expired?.domain, "biz.chosun.com");
+  assert.equal(expired?.repaired, undefined);
+});
