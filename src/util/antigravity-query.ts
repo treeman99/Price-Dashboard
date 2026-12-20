@@ -7,6 +7,7 @@ import { log } from "./log.ts";
 import { createDeadline, formatDeadlineBudget, suggestTickMs } from "./deadline.ts";
 import { briefToolInput, emitQueryTrace } from "./agent-trace.ts";
 import { rememberRedirectHints } from "./redirect-resolve.ts";
+import { rememberSearchCitations } from "./search-citations.ts";
 
 /**
  * Gemini 실행기 — Google Antigravity CLI(`agy`)의 헤드리스(print) 모드.
@@ -225,14 +226,17 @@ const TRANSCRIPT_MAX_BYTES = 32 * 1024 * 1024;
  * search_web 결과 본문(근거가 `[prnewswire.com](https://vertexaisearch…)` 로 적힘)은 stream-json 에 실리지 않고
  * 대화 기록 transcript_full.jsonl 에만 남는다(2026-11-28 확인). 경유 주소를 원래 주소로 풀지 못했을 때
  * 이 도메인으로 출처 사이트·제외 사이트 판정을 대신한다(src/util/redirect-resolve.ts). 없거나 못 읽으면 조용히 넘어간다.
+ * label 을 주면 같은 기록의 문장·출처 짝도 그 이름으로 기억한다(링크를 비워 온 기사의 주소 되찾기 — src/news/recover-links.ts).
  */
-export function loadAgyRedirectHints(conversationId: string | null, brainDir = agyBrainDir()): number {
+export function loadAgyRedirectHints(conversationId: string | null, brainDir = agyBrainDir(), label?: string): number {
   if (!conversationId || !/^[A-Za-z0-9-]{8,80}$/.test(conversationId)) return 0;
   const file = path.join(brainDir, conversationId, ".system_generated", "logs", "transcript_full.jsonl");
   try {
     const st = fs.statSync(file);
     if (!st.isFile() || st.size > TRANSCRIPT_MAX_BYTES) return 0;
-    return rememberRedirectHints(fs.readFileSync(file, "utf8"));
+    const text = fs.readFileSync(file, "utf8");
+    if (label) rememberSearchCitations(label, text);
+    return rememberRedirectHints(text);
   } catch {
     return 0;
   }
@@ -335,7 +339,7 @@ export async function runAntigravityQueryText(
     throw new AntigravityError(`Antigravity 한도 통보 — ${text}`, true);
   }
   trace(true);
-  const hinted = allowWeb ? loadAgyRedirectHints(parsed.conversationId) : 0;
+  const hinted = allowWeb ? loadAgyRedirectHints(parsed.conversationId, agyBrainDir(), label) : 0;
   log.info(
     `${label}: Antigravity 완료 — ${Math.round((Date.now() - started) / 1000)}초, ` +
       `실제 모델 ${parsed.initModel ?? "미표시"}, 도구 ${parsed.tools.length}회, 결과 ${text.length}자 ` +
