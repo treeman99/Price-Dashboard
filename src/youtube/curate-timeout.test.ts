@@ -65,7 +65,8 @@ test("유튜브: 큐레이션은 youtubeTimeoutMs, 채널 발굴은 전용 상�
 });
 
 test("유튜브: Gemini(agy) 경로만 채널 발굴 예산을 8분으로 늘린다", () => {
-  assert.equal(channelDiscoveryTimeoutMs("gemini-4-neon-xhigh"), 480_000);
+  assert.equal(channelDiscoveryTimeoutMs("gemini-helium-high"), 480_000);
+  assert.equal(channelDiscoveryTimeoutMs("gemini-4-neon-high"), 480_000);
   assert.equal(channelDiscoveryTimeoutMs("claude-opus-5-5"), CHANNEL_DISCOVERY_TIMEOUT_MS);
   assert.equal(channelDiscoveryTimeoutMs("gpt-6.1-sol"), CHANNEL_DISCOVERY_TIMEOUT_MS);
 });

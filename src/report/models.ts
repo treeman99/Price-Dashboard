@@ -12,7 +12,11 @@ import { LlmJsonError } from "../util/llm-json.ts";
  *   - Gemini: 사용자 지정 "Neon" 안에서 단계만 `gemini-4-neon-xhigh` → `gemini-4-neon-high`. xhigh 는 최근 14회 모두
  *     보고서 전체 소요를 붙잡았고(채널 발굴만 212~485초, 1회 시간 초과), high 실험은 건수·링크 품질을 유지하면서
  *     Gemini 소요를 1,068→576초로 줄였다. 같은 실험에서 hydrogen-high 는 없는 주소를 지어내(웹 링크 5/11 이 404) 제외.
- *   다른 Gemini 로 자동 대체하지 않는다. Neon 이 실패하면 그 회차에서 건너뛴다.
+ * - 2026-12-20 사용자 결정: Gemini 를 `gemini-4-neon-high` → `gemini-helium-high` 로 교체(봇 홈
+ *   verification/weekly-improve-2026-12-20/report.md 5절). 같은 저녁 1쌍 비교에서 뉴스 487→251초, 유튜브 682→345초로
+ *   빨라지고 뉴스는 18→12건, 유튜브는 10→10건, 지어낸 주소는 둘 다 0건이었다. 점검 쪽은 표본이 1쌍이라 Neon 유지를
+ *   권했고, 사용자가 뉴스가 줄 수 있다는 것을 알고 교체를 골랐다 — 건수가 줄었다는 이유만으로 되돌리지 않는다.
+ *   다른 Gemini 로 자동 대체하지 않는다. Helium 이 실패하면 그 회차에서 건너뛴다.
  * - 배열 순서 = 최종 편집 우선순위(Opus → GPT → Gemini).
  */
 export interface ModelSpec {
@@ -24,11 +28,11 @@ export interface ModelSpec {
 export const REPORT_MODELS: ModelSpec[] = [
   { key: "claude", label: "Claude Opus 5.5", model: "claude-opus-5-5" },
   { key: "gpt", label: "GPT-6.2 Sol", model: "gpt-6.2-sol" },
-  { key: "gemini", label: "Gemini 4 Neon", model: "gemini-4-neon-high" },
+  { key: "gemini", label: "Gemini Helium", model: "gemini-helium-high" },
 ];
 
 /** 보고서·탭 화면에 쓰는 짧은 표시명(찾은 모델 표기). */
-export const MODEL_SHORT: Record<string, string> = { claude: "Opus 5.5", gpt: "GPT-6.2 Sol", gemini: "Gemini 4 Neon" };
+export const MODEL_SHORT: Record<string, string> = { claude: "Opus 5.5", gpt: "GPT-6.2 Sol", gemini: "Gemini Helium" };
 
 export type ModelOutcome = "success" | "skipped-limit" | "skipped-error";
 

@@ -149,9 +149,9 @@ test("채널 발굴·편집기 스키마", () => {
 });
 
 test("agy 인자: 스키마 경로가 있을 때만 --json-schema 를 붙인다", () => {
-  const plain = buildAgyArgs("gemini-4-neon-high", "p", "/s.json", 600_000);
+  const plain = buildAgyArgs("gemini-helium-high", "p", "/s.json", 600_000);
   assert.equal(plain.includes("--json-schema"), false);
-  const withSchema = buildAgyArgs("gemini-4-neon-high", "p", "/s.json", 600_000, "/schema.json");
+  const withSchema = buildAgyArgs("gemini-helium-high", "p", "/s.json", 600_000, "/schema.json");
   const i = withSchema.indexOf("--json-schema");
   assert.ok(i > 0);
   assert.equal(withSchema[i + 1], "/schema.json");
