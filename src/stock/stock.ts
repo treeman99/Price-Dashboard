@@ -713,7 +713,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     // 이 판정은 "시세 시계열에 sessionDate 데이터가 **이미 존재하는가**"를 본다.
     // 그래서 **개장 전 브리핑에는 걸 수 없다** — 대상 세션이 아직 안 열렸으니 데이터가 없는 게
     // 정상이고, 판정을 걸면 매일 휴장으로 오판한다. 해당되는 두 경우:
-    //   · 한국장(항상 09:00 개장 전 프리뷰) → market === "us" 조건이 거른다
+    //   · 한국장(08:00 슬롯은 09:00 개장 전) → market === "us" 조건이 거른다
     //   · 미국장 role="preview"(오늘 밤 세션, 17:00 KST = 03~04시 ET) → role 조건이 거른다
     // ⚠️ 두 조건을 **모두** 유지해야 한다. 한국장은 이 설계에서 role="both" 이므로
     //    market 항을 지우면 한국장이 다시 이 폴백에 걸려 매일 휴장으로 오판한다.
@@ -911,7 +911,8 @@ export interface ResolvedSession {
  * 대상 거래일과 휴장 여부를 정한다.
  *
  * ── 한국장 ──
- * 항상 **09:00 개장 전 프리뷰**다. 대상은 오늘 세션. nextKrSessionDate 가 오늘이 아닌 날을
+ * 대상은 실행 시각과 무관하게 오늘 세션이다(개장 전 프리뷰·장중 점검·마감 정리는 프롬프트 문구만
+ * 갈린다 — curate.ts krPhase). nextKrSessionDate 가 오늘이 아닌 날을
  * 돌려주면 오늘은 거래일이 아니다 → 휴장.
  *
  * ── 미국장: 게이트가 역할마다 다르다 ──
