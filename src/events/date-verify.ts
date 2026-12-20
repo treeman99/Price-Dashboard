@@ -75,6 +75,15 @@ const TOKEN_RE = new RegExp(
 const RANGE_GAP_RE =
   /^\s*\.?\s*(?:\(\s*[월화수목금토일](?:요일)?\s*\)|[월화수목금토일]요일)?\s*\.?\s*(?:[~∼〜～\-–—]|부터)\s*$/;
 
+/**
+ * 끝을 **날(日)만** 적은 기간("12.19~20", "12.19(토)~20(일)")의 뒷부분. 시작 날짜 토큰 바로 뒤에서만 맞춰 본다.
+ * 실측(tripislands 블로그 2026-12): 박람회 표 전체가 이 표기라 주장한 기간을 본문에서 못 찾았고, 그 뒤 '교정' 단계가 다른 표의
+ * 기간을 붙였다(서울웨딩쇼 12.19~20 → 12.1~2027.1.25, 12-17·12-19 두 번). 시각(20시·20:00)·비율·온도·개수는 날이 아니고,
+ * 줄표(-)는 번호·치수와 섞여 물결표만 받는다.
+ */
+const SHORT_END_RE =
+  /^\s*(?:\(\s*[월화수목금토일](?:요일)?\s*\))?\s*[~∼〜～]\s*(\d{1,2})(?!\d|\s*[.:/]\s*\d|\s*(?:[월년시분%℃도원명개세살층만천]|cm|mm|kg))/;
+
 /** 행사 기간이 아닌 기간(예약·응모·발표 등)의 문맥. 이름과 기간 사이, 또는 기간 바로 뒤에 있으면 그 기간은 쓰지 않는다. */
 const NON_EVENT_CONTEXT = /예약|응모|추첨|당첨|발표|참여\s*기간|이벤트\s*기간|티켓\s*오픈|얼리버드|판매\s*기간|접수/;
 
@@ -136,11 +145,20 @@ export function mentionedMonthDays(text: string): Set<string> {
 export function findDateRanges(text: string, today: string): FoundRange[] {
   const toks = tokens(text);
   const out: FoundRange[] = [];
-  for (let i = 0; i + 1 < toks.length; i++) {
+  for (let i = 0; i < toks.length; i++) {
     const a = toks[i];
     const b = toks[i + 1];
     if (a.kind === "d") continue;
-    if (!RANGE_GAP_RE.test(text.slice(a.end, b.index))) continue;
+    if (!b || !RANGE_GAP_RE.test(text.slice(a.end, b.index))) {
+      const short = SHORT_END_RE.exec(text.slice(a.end, a.end + 24));
+      if (!short || +short[1] < a.d) continue;
+      const yearKnown = a.kind !== "md";
+      const y = a.kind === "md" ? guessYear(a.m, a.d, today) : a.y;
+      const start = iso(y, a.m, a.d);
+      const end = iso(y, a.m, +short[1]);
+      if (start && end) out.push({ start, end, yearKnown, index: a.index, endIndex: a.end + short[0].length });
+      continue;
+    }
     const am = a.m;
     const ad = a.d;
     const bm = b.kind === "d" ? am : b.m;
@@ -195,10 +213,16 @@ export const IMMEDIATE_WINDOW = 80;
 /** 이름 낱말이 둘 이상이면 두 번째 낱말이 첫 낱말 뒤 이 거리 안에 있어야 그 자리를 교정 근거로 쓴다. */
 export const PAIR_WINDOW = 40;
 
-/** 교정 근거가 되는 이름 위치(이름 끝 글자 위치들). 첫 낱말 + (있으면) 두 번째 낱말이 가까이 붙은 자리만. */
-function anchorEnds(lower: string, anchors: string[]): number[] {
+/**
+ * 이름과 기간 사이에 이것이 있으면 그 행은 끝났고 기간은 **다른 표**의 것이다: 전화번호(문의 전화 표), 새 표의 머리글("전시명 기간 장소").
+ * 실측: "서울웨딩쇼 02-3443-1210 … 전시명 기간 장소 서울조각페스티벌 조각 전시 12.1~2027.1.25".
+ */
+const ROW_BREAK = /\d{2,4}-\d{3,4}-\d{4}|(?:전시|행사|박람회|축제|팝업|공연|프로그램|스토어)명/;
+
+/** 교정 근거가 되는 이름 위치(이름의 시작·끝 글자 위치들). 첫 낱말 + (있으면) 두 번째 낱말이 가까이 붙은 자리만. */
+function anchorSpots(lower: string, anchors: string[]): { start: number; end: number }[] {
   const [first, second] = anchors.map((a) => a.toLowerCase());
-  const out: number[] = [];
+  const out: { start: number; end: number }[] = [];
   for (let at = lower.indexOf(first); at >= 0; at = lower.indexOf(first, at + first.length)) {
     let end = at + first.length;
     if (second) {
@@ -206,9 +230,25 @@ function anchorEnds(lower: string, anchors: string[]): number[] {
       if (j < 0 || j - end > PAIR_WINDOW) continue;
       end = j + second.length;
     }
-    out.push(end);
+    out.push({ start: at, end });
   }
   return out;
+}
+
+/** 빈칸·문장부호를 뺀 글자만. 이름 앞부분과 본문 조각을 견줄 때 쓴다. */
+const bare = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * 이름 **바로 앞**에 붙은 기간("12.19~20 서울웨딩쇼"). 기간이 이름보다 먼저 오는 표의 같은 행이다. 사이에는 빈칸·요일 괄호와
+ * 이름의 앞부분(앵커에서 뺀 일반어 — "서울 웨딩쇼"의 "서울")만 올 수 있다. 장소가 끼어 있으면 앞 행의 기간이므로 아니다.
+ */
+function rangeBefore(body: string, ranges: FoundRange[], at: number, namePrefix: string): FoundRange | null {
+  const prev = ranges.filter((r) => r.endIndex <= at).at(-1);
+  if (!prev || at - prev.endIndex > PAIR_WINDOW) return null;
+  const gap = body.slice(prev.endIndex, at).replace(/^\s*\(\s*[월화수목금토일](?:요일)?\s*\)/, "");
+  // 표 칸 사이에 올 수 있는 글자만 — 그림 문자·말줄임표·문장이 끼면 다른 문단이다.
+  if (!/^[\s\p{L}\p{N}|│:·<>()[\]「」『』《》"'“”‘’-]*$/u.test(gap)) return null;
+  return bare(namePrefix).endsWith(bare(gap)) ? prev : null;
 }
 
 /**
@@ -219,7 +259,8 @@ function anchorEnds(lower: string, anchors: string[]): number[] {
  *
  * 교정은 **틀리면 진행 중인 행사를 지운다**(종료 필터). 그래서 아래 경우는 고치지 않고 미확인으로 둔다:
  * 주장한 종료일(월-일)이 본문 어딘가에 나온다(모델이 이 글에서 읽었을 가능성 — 표기만 못 읽은 것),
- * 이름과 기간 사이나 기간 바로 뒤가 예약·응모 문맥이다.
+ * 이름과 기간 사이나 기간 바로 뒤가 예약·응모 문맥이다, 기간이 이름 **앞**에 붙은 표다(뒤의 기간은 다음 행 것),
+ * 이름과 기간 사이에서 표가 바뀌었다(ROW_BREAK).
  */
 export function checkDatesInText(ev: DatedEvent, text: string, today: string): DateCheckResult {
   const body = text.replace(/[​-‍﻿]/g, "");
@@ -229,31 +270,47 @@ export function checkDatesInText(ev: DatedEvent, text: string, today: string): D
   const anchors = nameAnchors(ev.name);
   const lower = body.toLowerCase();
   if (!anchors.length) return { status: "unverified", reason: "이름에 찾을 낱말 없음" };
-  const ends = anchorEnds(lower, anchors);
-  if (!ends.length) return { status: "unverified", reason: "본문에 행사 이름 없음" };
+  const spots = anchorSpots(lower, anchors);
+  if (!spots.length) return { status: "unverified", reason: "본문에 행사 이름 없음" };
   if (!ranges.length) return { status: "unverified", reason: "본문에 기간 표기 없음" };
 
-  if (ev.endDate && mentionedMonthDays(body).has(ev.endDate.slice(5))) {
+  const claimedEnd = ev.endDate?.slice(5);
+  if (claimedEnd && (mentionedMonthDays(body).has(claimedEnd) || ranges.some((r) => r.end.slice(5) === claimedEnd))) {
     return { status: "unverified", reason: "주장한 종료일이 본문에 있음(기간 표기 불명확)" };
   }
 
   const immediate = new Map<string, FoundRange>();
   let skippedNonEvent = false;
-  for (const after of ends) {
+  let dateFirst = false;
+  const ambiguous = new Set<string>();
+  const namePrefix = ev.name.slice(0, Math.max(0, ev.name.toLowerCase().indexOf(anchors[0].toLowerCase())));
+  for (const { start: before, end: after } of spots) {
+    if (rangeBefore(body, ranges, before, namePrefix)) {
+      // "A 12.1~2 B 12.3~4 C" 처럼 앞뒤에 다 붙어 있으면 어느 쪽이 B 의 기간인지 알 수 없다 → 이 자리만으로는 고치지 않는다.
+      const follow = ranges.find((r) => r.index >= after);
+      const bothSides = !!follow && follow.index - after <= PAIR_WINDOW && bare(ev.name).includes(bare(body.slice(after, follow.index)));
+      if (bothSides) ambiguous.add(`${follow.start}~${follow.end}`);
+      else dateFirst = true;
+      continue;
+    }
     const next = ranges.find((r) => r.index >= after);
     if (!next || next.index - after > IMMEDIATE_WINDOW) continue;
     const between = body.slice(after, next.index);
     const tail = body.slice(next.endIndex, next.endIndex + 15);
+    if (ROW_BREAK.test(between)) continue;
     if (NON_EVENT_CONTEXT.test(between) || NON_EVENT_CONTEXT.test(tail)) {
       skippedNonEvent = true;
       continue;
     }
     immediate.set(`${next.start}~${next.end}`, next);
   }
+  // 같은 글에서 이 행사의 기간이 이름 앞에 적혀 있다 → 뒤에서 찾은 기간은 믿지 않는다(어느 쪽이 맞는지 코드로 정하지 않는다).
+  if (dateFirst) return { status: "unverified", reason: "기간이 이름 앞에 오는 표" };
   if (immediate.size === 0) {
     return { status: "unverified", reason: skippedNonEvent ? "이름 뒤 기간이 예약·응모 기간" : "이름 바로 뒤에 기간 없음" };
   }
-  if (immediate.size > 1) return { status: "unverified", reason: `이름 뒤 기간이 갈림(${[...immediate.keys()].join(", ")})` };
+  const candidates = new Set([...immediate.keys(), ...ambiguous]);
+  if (candidates.size > 1) return { status: "unverified", reason: `이름 뒤 기간이 갈림(${[...candidates].join(", ")})` };
   const found = [...immediate.values()][0];
   return {
     status: "corrected",
