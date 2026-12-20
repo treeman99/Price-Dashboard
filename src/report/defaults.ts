@@ -13,7 +13,7 @@ import { loadCategories as loadYoutubeCategories } from "../youtube/categories.t
 import { buildBlockMatcher, loadBlocklist } from "../youtube/blocklist.ts";
 import { buildWatchedMatcher } from "../youtube/watched.ts";
 import { buildDismissMatcher } from "../youtube/dismissed.ts";
-import { fetchChannelUploadsDetailed, resolveChannelId, type RssVideo } from "../youtube/channels.ts";
+import { fetchUploadsForChannels, resolveChannelId, type RssVideo } from "../youtube/channels.ts";
 import { filterOutShorts } from "../youtube/oembed.ts";
 import { getTabSettings } from "../settings/tab-settings.ts";
 import { runAgentQueryText } from "../util/agent-query.ts";
@@ -69,19 +69,17 @@ async function collectRaw(ctx: Parameters<PipelineDeps["collectRaw"]>[0]): Promi
   const seeds = new Map<string, SharedSeedVideo[]>();
   const fetched = new Map<string, { ok: boolean; videos: RssVideo[]; error?: string }>();
   const queries = [...new Set(defs.flatMap((d) => (d.recommendedChannels ?? []).map((q) => q.trim()).filter(Boolean)))];
+  const idOf = new Map<string, string | null>();
   for (let i = 0; i < queries.length; i += 4) {
-    await Promise.all(
-      queries.slice(i, i + 4).map(async (q) => {
-        const id = await resolveChannelId(q);
-        if (!id) {
-          fetched.set(q, { ok: false, videos: [], error: "채널 ID 확인 실패" });
-          return;
-        }
-        const r = await fetchChannelUploadsDetailed(id);
-        // 실패 이유(HTTP 상태·시간 초과)를 남긴다 — 12-11~13 17:00 회차에 24개 중 11~17개가 2초 안에 실패했는데 이유가 기록되지 않았다.
-        fetched.set(q, r.ok ? r : { ok: false, videos: [], error: `RSS 응답 없음${r.failure ? ` (${r.failure})` : ""}` });
-      })
-    );
+    await Promise.all(queries.slice(i, i + 4).map(async (q) => void idOf.set(q, await resolveChannelId(q))));
+  }
+  // 일시 실패(17:00 정각의 HTTP 503 등)는 안에서 짧게 재시도한다. 그래도 실패하면 이유(HTTP 상태·시간 초과)를 출처 기록에 남긴다.
+  const uploads = await fetchUploadsForChannels([...idOf.values()].filter((id): id is string => !!id));
+  for (const q of queries) {
+    const id = idOf.get(q);
+    const r = id ? uploads.get(id)! : null;
+    if (!r) fetched.set(q, { ok: false, videos: [], error: "채널 ID 확인 실패" });
+    else fetched.set(q, r.ok ? r : { ok: false, videos: [], error: `RSS 응답 없음${r.failure ? ` (${r.failure})` : ""}` });
   }
   for (const q of queries) {
     const r = fetched.get(q)!;

@@ -24,6 +24,8 @@ export interface LinkResolution {
   domain: string | null;
   how: ResolveHow;
   error?: string;
+  /** 모델이 글자를 틀리게 옮긴 경유 주소를 검색 결과의 실제 주소로 바로잡아 풀었다. */
+  repaired?: boolean;
 }
 
 export interface ResolveOptions {
@@ -79,6 +81,30 @@ export function rememberRedirectHints(text: string): number {
 
 export function redirectHint(url: string): string | null {
   return hints.get(url) ?? null;
+}
+
+/** 잘못 옮긴 자리가 이 글자 수 안에 모여 있을 때만 같은 주소로 본다. 토큰은 150~210자 무작위 문자열이라 다른 주소와 헷갈리지 않는다. */
+const MISCOPY_SPAN = 4;
+
+/**
+ * 모델이 긴 경유 주소를 **한두 글자 틀리게 옮겨 적은** 경우 검색 결과에 실제로 있던 주소를 찾는다.
+ * 실측(2026-12-20 Gemini Neon·Helium 미리보기): '확인 불가' 5건 모두 실제 주소와 한 자리만 달랐다(글자 하나가 더 있거나 빠지거나 바뀜).
+ * 앞에서부터 같은 글자 + 뒤에서부터 같은 글자가 거의 전부인 주소가 딱 하나일 때만 돌려준다.
+ */
+export function nearestKnownRedirect(url: string): string | null {
+  if (redirectKind(url) === "param" || hints.has(url)) return null;
+  const found: string[] = [];
+  for (const k of hints.keys()) {
+    const long = Math.max(k.length, url.length);
+    const short = Math.min(k.length, url.length);
+    if (long - short > MISCOPY_SPAN) continue;
+    let head = 0;
+    while (head < short && k[head] === url[head]) head++;
+    let tail = 0;
+    while (tail < short - head && k[k.length - 1 - tail] === url[url.length - 1 - tail]) tail++;
+    if (long - head - tail <= MISCOPY_SPAN) found.push(k);
+  }
+  return found.length === 1 ? found[0] : null;
 }
 
 /** 테스트 전용. */
@@ -159,6 +185,11 @@ export async function resolveRedirect(url: string, opts: ResolveOptions = {}): P
   if (!redirectKind(cur) && cur !== url) {
     return { original: url, url: cur, domain: null, how: redirectKind(url) === "param" ? "param" : "redirect" };
   }
+  const near = nearestKnownRedirect(url);
+  if (near) {
+    const r = await resolveRedirect(near, opts);
+    if (r) return { ...r, original: url, repaired: true };
+  }
   const domain = (opts.hint ?? redirectHint)(url);
   return {
     original: url,
@@ -191,7 +222,8 @@ export async function resolveRedirects(urls: Iterable<string>, opts: ResolveOpti
 export function summarizeResolutions(res: Map<string, LinkResolution>): string {
   const c = { param: 0, redirect: 0, hint: 0, failed: 0 };
   for (const r of res.values()) c[r.how]++;
-  return `경유 주소 ${res.size}건 → 원래 주소 ${c.param + c.redirect}건${c.hint ? ` · 도메인만 확인 ${c.hint}건` : ""}${c.failed ? ` · 확인 불가 ${c.failed}건` : ""}`;
+  const repaired = [...res.values()].filter((r) => r.repaired && r.url).length;
+  return `경유 주소 ${res.size}건 → 원래 주소 ${c.param + c.redirect}건${repaired ? `(잘못 옮긴 주소 바로잡음 ${repaired}건)` : ""}${c.hint ? ` · 도메인만 확인 ${c.hint}건` : ""}${c.failed ? ` · 확인 불가 ${c.failed}건` : ""}`;
 }
 
 export function logResolutions(label: string, res: Map<string, LinkResolution>): void {

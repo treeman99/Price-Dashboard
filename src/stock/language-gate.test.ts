@@ -15,6 +15,8 @@ process.env.DB_PATH = path.join(tmpDir, "price.db");
 const { __setAgentQueryDepsForTest } = await import("../util/agent-query.ts");
 const { fingerprint } = await import("../../shared/pulse.ts");
 const { curateStock } = await import("./curate.ts");
+/** 뉴스가 0건이면 재조사로 넘어가므로(empty-news.test.ts) 언어 검사만 볼 때는 한 건을 싣는다. */
+const NEWS = [{ title: "시장 요약", source: "연합뉴스", date: "2026-11-10", summary: "요약", link: null, bucket: "산업·기업" }];
 const { applyLanguageGate, correctionRejection, gatePulseLanguage, gateSnapshotLanguage } =
   await import("./language-gate.ts");
 type NormalizedPulse = import("./pulse-prompt.ts").NormalizedPulse;
@@ -335,7 +337,7 @@ test("curateStock: pulseSummary 폴백(원장 헤드라인)까지 게이트를 �
       const p = payloadOf(call);
       return JSON.stringify(Object.fromEntries(Object.keys(p).map((k) => [k, "취합은 특이사항 없음"])));
     }
-    return JSON.stringify({ positions: [{ symbol: "AMZN", factors: "정상 요인", pulseSummary: null }] });
+    return JSON.stringify({ news: NEWS, positions: [{ symbol: "AMZN", factors: "정상 요인", pulseSummary: null }] });
   };
   const snap = await curateStock({
     market: "us",
@@ -357,6 +359,7 @@ test("curateStock: 교정이 실패해도 브리핑은 실패하지 않는다", 
   reply = (call) => {
     if (call.label.includes("language-fix")) throw new Error("타임아웃");
     return JSON.stringify({
+      news: NEWS,
       positions: [{ symbol: "AMZN", factors: `${DIRTY}`, pulseSummary: null }],
     });
   };

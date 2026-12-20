@@ -10,6 +10,7 @@ import { loadCategories } from "./categories.ts";
 import { fetchGeekNews, type GeekNewsEntry } from "./geeknews.ts";
 import { buildDomainMatcher, excludedDomainsSection, loadExcludedDomains } from "./excluded.ts";
 import { buildNewsReclassSection } from "./reclass.ts";
+import { recoverMissingLinks } from "./recover-links.ts";
 import { resolveNewsLinks } from "./resolve-links.ts";
 import { fillPublishTimes, logPageTimeSummary } from "./publish-time.ts";
 import { newsOutputSchema } from "../util/llm-schemas.ts";
@@ -246,15 +247,20 @@ export async function curateNews(date: string, opts: CurateNewsOptions = {}): Pr
       log.warn(`${label}: 경유 주소 풀기 중 예기치 않은 오류 — 원래 링크 그대로 진행: ${e.message}`);
       return { items: normalized.flat() };
     });
+    // 링크를 비워 온 기사는 그 모델의 검색 기록에서 원래 주소를 되찾는다(못 찾으면 지금처럼 링크 없이). src/news/recover-links.ts
+    const linked = await recoverMissingLinks(resolved.items, label).catch((e: Error) => {
+      log.warn(`${label}: 빠진 링크 찾기 중 예기치 않은 오류 — 링크 없이 진행: ${e.message}`);
+      return resolved.items;
+    });
     // 시각 없이 날짜만 온 기사(어제·오늘)는 원문 메타 정보(article:published_time·JSON-LD datePublished)로 발행 시각을 채운다.
     // 그래야 아래 구간 판정이 '오늘 날짜면 통과' 대신 시각으로 돈다 — Gemini 는 페이지를 열 도구가 없어 날짜만 주는 일이 많다
     // (src/news/publish-time.ts). 실패해도 날짜 그대로 진행(fail-open). 순서·개수는 그대로다.
-    const timed = await fillPublishTimes(resolved.items, window).catch((e: Error) => {
+    const timed = await fillPublishTimes(linked, window).catch((e: Error) => {
       log.warn(`${label}: 원문 발행 시각 확인 중 예기치 않은 오류 — 날짜 그대로 진행: ${e.message}`);
       return null;
     });
     if (timed) logPageTimeSummary(label, timed.summary);
-    const checked = timed?.items ?? resolved.items;
+    const checked = timed?.items ?? linked;
     let cursor = 0;
     const categories: NewsCategory[] = defs.map((meta, ci) => {
       const mine = checked.slice(cursor, cursor + normalized[ci].length);

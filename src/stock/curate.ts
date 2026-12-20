@@ -1,5 +1,6 @@
 import { log } from "../util/log.ts";
 import { runStockAgent, extractJson as extractAgentJson } from "./agent.ts";
+import { FALLBACK_AGENT_MODEL, getAgentModel } from "../util/model-store.ts";
 import { localDate } from "../util/date.ts";
 import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
 import { formatPrice } from "../../shared/stock.ts";
@@ -945,6 +946,38 @@ export interface CurateStockInput extends StockPromptInput {
   slot?: string;
 }
 
+/** 뉴스 0건으로 끝난 시도 뒤에 같은 조사를 다시 시킬 때 프롬프트 끝에 붙인다. */
+const EMPTY_NEWS_RETRY = `
+
+⛔ 직전 시도는 웹 검색 없이 뉴스 0건으로 끝나 **실패로 처리됐다.** 이번에는 답을 쓰기 전에 반드시 WebSearch 부터 호출하고,
+위 조사 주제를 차례로 검색해 실제로 확인한 기사를 news[] 에 담아라. 확인한 것이 정말 없을 때만 비운다.`;
+
+/**
+ * 브리핑 조사 1건. **뉴스 0건은 성공이 아니라 조사를 건너뛴 것으로 본다** — 같은 모델로 한 번 더, 그래도 비면 Opus 로 한 번 더 조사한다.
+ *
+ * 근거: 남아 있는 로그의 브리핑 473회 가운데 뉴스 0건은 검색을 하지 않은 2026-12-16·12-18 17:00 한국장 2회뿐이고 나머지는 모두 5건 이상이다.
+ * 왜 건너뛰었는지는 재현하지 못했다(같은 조건 22회 모두 검색함) — 그래서 원인이 아니라 결과를 보고 다시 시킨다.
+ * 휴장일은 여기까지 오지 않는다(refreshStock 이 모델을 부르기 전에 휴장 스냅샷으로 끝낸다).
+ * 끝까지 비면 throw → 빈 스냅샷(source="empty") → 발송하지 않고 슬롯을 열어 둬 30분 catch-up 이 다시 시도한다.
+ */
+async function researchBriefing(input: StockPromptInput, label: string): Promise<CuratedNarratives> {
+  const prompt = buildPrompt(input);
+  const attempts: { prompt: string; model?: string }[] = [{ prompt }, { prompt: prompt + EMPTY_NEWS_RETRY }];
+  if (getAgentModel() !== FALLBACK_AGENT_MODEL) attempts.push({ prompt: prompt + EMPTY_NEWS_RETRY, model: FALLBACK_AGENT_MODEL });
+  for (const [i, a] of attempts.entries()) {
+    const finalText = await runStockAgent({ mode: "briefing", label, ...a });
+    if (!finalText) throw new Error("결과가 비어 있습니다.");
+    const n = normalizeCurated(extractJson(finalText), input.market, input.role);
+    if (n.news.length) return n;
+    const next = attempts[i + 1];
+    log.warn(
+      `증시 큐레이션 [${label}] 뉴스 0건(${i + 1}/${attempts.length}번째 시도) — 조사를 건너뛴 것으로 보고 ` +
+        (next ? `${next.model ?? "같은 모델"}(으)로 다시 조사` : "실패로 처리")
+    );
+  }
+  throw new Error(`${attempts.length}번 조사했지만 뉴스가 0건입니다.`);
+}
+
 /**
  * 증시 브리핑을 Claude Agent SDK(WebSearch/WebFetch)로 조사·서술한다.
  * **숫자는 전부 input 의 확정 시세에서 나온다** — LLM 이 되돌린 숫자 필드는 읽지 않는다.
@@ -963,22 +996,7 @@ export async function curateStock(input: CurateStockInput): Promise<StockSnapsho
   try {
     // 도구·시스템 프롬프트·모델·타임아웃은 전부 증시 전용 에이전트가 소유한다(agent.ts).
     // 여기서는 **무엇을 조사할지**(프롬프트)만 정한다.
-    const finalText = await runStockAgent({
-      mode: "briefing",
-      prompt: buildPrompt({ ...input, now: input.now || nowLabel() }),
-      label: marketName,
-    });
-    if (!finalText) {
-      return emptySnapshot(
-        input.market,
-        input.today,
-        "증시 큐레이션 결과가 비어 있습니다.",
-        input.sessionDate,
-        meta
-      );
-    }
-
-    const n = normalizeCurated(extractJson(finalText), input.market, input.role);
+    const n = await researchBriefing({ ...input, now: input.now || nowLabel() }, marketName);
     const snapshot = toSnapshot(
       input,
       n,
