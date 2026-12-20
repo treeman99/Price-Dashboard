@@ -16,7 +16,7 @@ import { getAgentModel } from "../util/model-store.ts";
  *
  * ## 분리하지 **않은** 것: 모델
  * 사용자가 인터뷰에서 "모델은 그대로 따르고 에이전트만 분리"를 선택했다. 모델은 계속
- * `getAgentModel()`(대시보드에서 고른 Codex / Opus 5.5)을 공유한다. 증시 전용 모델 선택을
+ * `getAgentModel()`(대시보드에서 고른 Opus 5.5 / Codex)을 공유한다. 증시 전용 모델 선택을
  * 넣고 싶어지면 이 파일의 `model:` 한 줄만 바꾸면 된다.
  */
 
@@ -125,7 +125,10 @@ export interface RunStockAgentOptions {
   prompt: string;
   /** 로그 라벨의 꼬리표. 예: "미국장·마감결산", "08:00". */
   label: string;
-  /** 이번 한 번만 쓸 모델(뉴스 0건으로 끝난 브리핑의 마지막 재조사 — curate.ts researchBriefing). 없으면 공용 모델. */
+  /**
+   * 이번 한 번만 쓸 모델(뉴스 0건으로 끝난 브리핑의 마지막 재조사 — curate.ts researchBriefing). 없으면 공용 모델.
+   * 지정하면 그 모델만 쓴다 — 막혀 있어도 이미 0건으로 끝난 공용 모델로 되돌아가지 않고 실패한다.
+   */
   model?: string;
 }
 
@@ -148,7 +151,8 @@ export async function runStockAgent(opts: RunStockAgentOptions): Promise<string>
       systemPrompt: `${STOCK_AGENT_IDENTITY} ${MODE_IDENTITY[mode]}`,
     },
     timeoutFor(mode),
-    `증시 에이전트[${mode}](${label})`
+    `증시 에이전트[${mode}](${label})`,
+    { strictModel: opts.model !== undefined }
   );
 }
 

@@ -22,56 +22,60 @@ const STORE_PATH = path.join(path.dirname(config.dbPath), "model.json");
  * 목록에서 뺀 모델 ID 가 data/model.json 에 남아 있어도 안전하다 — validModel 이 걸러
  * 기본값으로 fail-open 한다.
  *
+ * `fallbackModel` 은 **그 모델을 지금 못 쓸 때 그 실행만 대신할 모델**이다. 제공자가 달라야 의미가 있어
+ * Opus ↔ GPT 로 서로를 가리킨다. 대체의 대체는 없다(agent-query.ts runOnFallbackModel).
+ *
  * ⚠️ Codex 모델은 **CLI 버전이 받쳐 줘야** 돈다. 구버전 CLI 는 모르는 모델에 HTTP 400
  * ("requires a newer version of Codex")을 돌려주고, 그 실패는 한도/로그인 신호가 아니라서
  * 폴백 없이 그대로 수집 실패가 된다. gpt-6.1-sol 은 codex-cli 0.159.1 부터 인식한다
  * (0.158.0 은 400 "not supported when using Codex with a ChatGPT account", 0.159.0·0.159.2 에서 실측). 모델 ID 를 올릴 때는 `codex --version` 도 같이 올려야 한다.
  * gpt-6.2-sol 은 codex-cli 0.172.0 에서 실제 취합으로 확인했다(2026-12-07). 0.177.4 에서도 확인(2026-12-13).
  *
- * 2026-12-07: gpt-6.2-sol 을 선택지로만 추가했다(보고서 수집은 이때 6.2 로 바꿈).
- * 2026-12-13: 사용자 결정("모든 곳에서 모델을 맞춰줘")으로 **기본값(첫 항목)을 gpt-6.2-sol 로** 올렸다 —
- * 증시·팝업/전시·스킬·설명 생성이 쓰는 공용 기본값도 보고서와 같은 6.2 Sol 이다. 6.2 는 검색을 더 많이 해
- * ChatGPT 정액제 한도를 더 쓴다(사용자가 알고 정함). 6.3(Astra)은 쓰지 않는다.
- * gpt-6.1-sol 은 **되돌리기용 선택지로만** 남긴다 — 문제가 생기면 대시보드에서 6.1 을 고르면 된다(코드 배포 없이).
+ * ⚠️ Claude 모델도 **번들 CLI 버전이 받쳐 줘야** 돈다. Agent SDK 0.3.261(번들 Claude Code 2.1.261)은
+ * claude-opus-5-5 에 HTTP 400 을 돌려준다("does not support this model; version 2.1.280 or newer is
+ * required"). 0.3.280 에서 실측 확인했다. 모델을 바꿀 때는 package.json 의 @anthropic-ai/claude-agent-sdk 도 함께 본다.
+ * 이 경로는 로컬 Claude 로그인(Max 구독 OAuth)으로 돈다 — .env 의 ANTHROPIC_API_KEY 는 비어 있어 종량
+ * 과금이 아니다. 대신 **구독 한도**를 쓴다(통합 보고서의 Opus·편집기와 같은 한도다).
+ *
+ * 2026-12-13: 사용자 결정("모든 곳에서 모델을 맞춰줘")으로 기본값을 gpt-6.2-sol 로 올렸다. 6.3(Astra)은 쓰지 않는다.
+ * 2026-12-20: 사용자 결정("기본을 gpt로 하고 있던걸 opus로 기본 설정하게 해줘")으로 **기본값을 claude-opus-5-5 로** 바꾸고,
+ * Opus 를 못 쓸 때 gpt-6.2-sol 로 대신하는 방향을 더했다. GPT 로 되돌리려면 대시보드에서 고르면 된다(코드 배포 없이).
  */
 export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [
   {
+    id: "claude-opus-5-5",
+    label: "Opus 5.5",
+    description:
+      "기본값 — Claude 구독 한도를 쓴다. 한도가 다 됐거나 로그인이 풀린 동안만 Codex 6.2 Sol로 임시 대체",
+    fallbackModel: "gpt-6.2-sol",
+  },
+  {
     id: "gpt-6.2-sol",
     label: "Codex 6.2 Sol",
-    description:
-      "기본값 — ChatGPT 정액제 Codex(검색을 더 많이 해 한도를 더 씀), 못 쓰는 동안만 Opus 5.5로 임시 대체",
+    description: "ChatGPT 정액제 Codex(통합 보고서의 GPT와 같은 모델) — 못 쓰는 동안만 Opus 5.5로 임시 대체",
+    fallbackModel: "claude-opus-5-5",
   },
   {
     id: "gpt-6.1-sol",
     label: "Codex 6.1 Sol",
-    description: "이전 세대 Codex — 되돌리기용으로 남겨 둔 선택지, 못 쓰는 동안만 Opus 5.5로 임시 대체",
-  },
-  {
-    id: "claude-opus-5-5",
-    label: "Opus 5.5",
-    description: "Codex를 못 쓸 때 대신 실행 — 가장 높은 수집·큐레이션 품질(Claude 구독 한도 사용)",
+    description: "이전 세대 Codex — 6.2에 문제가 있을 때 고른다. 못 쓰는 동안만 Opus 5.5로 임시 대체",
+    fallbackModel: "claude-opus-5-5",
   },
 ];
 
-/** 기본 모델 = 목록 첫 항목(Codex 6.2 Sol). */
+/** 기본 모델 = 목록 첫 항목(Opus 5.5). */
 export const DEFAULT_AGENT_MODEL = AGENT_MODEL_OPTIONS[0].id;
 
 /** 평상시 모델. 저장된 선택이 없을 때의 값이자 UI 의 '기본' 표식. */
 export const PRIMARY_AGENT_MODEL = DEFAULT_AGENT_MODEL;
 
 /**
- * Codex 를 쓸 수 없을 때 대신 실행할 모델. Codex 와 다른 제공자여야 의미가 있다.
- *
- * ⚠️ Codex 모델과 마찬가지로 **번들 CLI 버전이 받쳐 줘야** 돈다. Agent SDK 0.3.261(번들
- * Claude Code 2.1.261)은 claude-opus-5-5 에 HTTP 400 을 돌려준다
- * ("does not support this model; version 2.1.280 or newer is required"). 0.3.280 에서
- * 실측 확인했다. 여기를 바꿀 때는 package.json 의 @anthropic-ai/claude-agent-sdk 도 함께 본다.
- *
- * ⚠️ 이 경로는 로컬 Claude 로그인(Max 구독 OAuth)으로 돈다 — .env 의 ANTHROPIC_API_KEY 는
- * 비어 있어 종량 과금이 아니다. 대신 **구독 한도**를 쓰므로, Opus 5.5 도 주간 한도를
- * 깎는다. 한도가 소진되면 FAILURE_SIGNALS 가 그 통보를 실패로 승격시킨다(agent-query.ts).
+ * 이 모델을 지금 쓸 수 없을 때 대신 실행할 모델. **목록에 없는 모델은 null** — 대체하지 않는다
+ * (로또의 claude-fable-5-1 처럼 고정 모델로 도는 호출부가 조용히 GPT 로 바뀌지 않게).
  */
-export const FALLBACK_AGENT_MODEL = "claude-opus-5-5";
+export function fallbackModelFor(model: string): string | null {
+  return AGENT_MODEL_OPTIONS.find((o) => o.id === model)?.fallbackModel ?? null;
+}
 
 /**
  * data/model.json 의 스키마.
@@ -80,13 +84,14 @@ export const FALLBACK_AGENT_MODEL = "claude-opus-5-5";
  * 예전에는 한도 소진 시 여기를 Opus 로 바꿔 놓고 주간 cron(수요일 21:00)이 되돌렸는데,
  * 그 복귀 시각에 맥이 꺼져 있거나 Codex 가 예정보다 일찍/늦게 살아나면 선택이 실제 상태와
  * 어긋난 채 남았다(2026-08-01: Codex 로그인이 초기화되자 그대로 수집이 죽었다).
- * 지금은 실행할 때마다 Codex 를 확인해 그 실행만 대체하므로 복귀에 달력이 필요 없다.
+ * 지금은 실행할 때마다 고른 모델을 확인해 그 실행만 대체하므로 복귀에 달력이 필요 없다.
  *
- * `model` 만 있던 옛 파일, `lastWeeklyResetAt` 이 남은 파일도 그대로 읽힌다(무시).
+ * `fallback.from` 은 늘 `model` 과 같다 — "고른 모델이 지금 막혀 있다"는 기록이기 때문이다.
+ * `model` 만 있던 옛 파일도 그대로 읽힌다.
  */
 interface ModelState {
   model: string;
-  /** 지금 Codex 를 못 써서 대체 실행 중이면 그 내역. 다시 성공하면 null 로 지운다. */
+  /** 고른 모델을 지금 못 써서 대체 실행 중이면 그 내역. 다시 성공하면 null 로 지운다. */
   fallback: AgentModelFallbackState | null;
 }
 
@@ -110,14 +115,14 @@ function readState(): ModelState {
       const raw = JSON.parse(fs.readFileSync(STORE_PATH, "utf8")) as Record<string, unknown>;
       const fallback = validFallback(raw?.fallback);
       let model = validModel(raw?.model) ?? DEFAULT_AGENT_MODEL;
-      // 옛 스키마 이관: 예전 자동 전환은 `model` 자체를 대체 모델로 덮어썼고 주간 cron 이
-      // 되돌렸다. 그 cron 이 사라졌으므로 남아 있는 덮어쓰기를 원래 선택(fallback.from)으로
-      // 돌려놓는다 — 그러지 않으면 고른 적 없는 대체 모델에 영원히 눌러앉는다.
-      // (수동 선택은 fallback 을 null 로 지우므로 사용자가 직접 고른 대체 모델은 여기 걸리지 않는다.)
-      if (fallback && model === FALLBACK_AGENT_MODEL) {
-        model = validModel(fallback.from) ?? model;
-      }
-      return { model, fallback };
+      // 옛 스키마 이관: 2026-08-01 이전의 자동 전환은 `model` 자체를 Opus 로 덮어썼고 주간 cron 이
+      // 되돌렸다. 그 cron 이 사라졌으므로 남아 있는 덮어쓰기를 원래 선택(fallback.from)으로 돌려놓는다.
+      // ⚠️ 그 시절 파일에는 `lastWeeklyResetAt` 키가 늘 있고(값이 null 이어도) 지금 코드는 쓰지 않는다 — 이 키로만
+      // 알아본다. "fallback 이 있고 model 이 대체 모델이면 되돌린다"로 보면, Opus 와 GPT 가 서로의 대체인 지금은
+      // 사용자가 직접 고른 모델까지 from 으로 뒤집는다.
+      if (fallback && "lastWeeklyResetAt" in raw) model = validModel(fallback.from) ?? model;
+      // 고른 모델에 대한 기록이 아니면 낡은 기록이다(실행 도중 사용자가 모델을 바꾼 경우 등). 선택을 그대로 두고 기록만 버린다.
+      return { model, fallback: fallback?.from === model ? fallback : null };
     }
   } catch (e) {
     log.warn(`model.json 읽기 실패 → 기본 모델 사용: ${(e as Error).message}`);
@@ -134,8 +139,8 @@ function writeState(state: ModelState): void {
  * 사용자가 고른 모델 ID. 각 수집/큐레이션 실행 시작 시 호출해 최신 선택을 반영한다
  * (스케줄과 동일하게 파일에서 매번 새로 읽어, 서버 재시작 없이 **다음 수집부터** 적용).
  *
- * ⚠️ 이건 '선택'이지 '이번 실행에 실제로 쓰인 모델'이 아니다. Codex 를 고른 상태에서 Codex 가
- * 죽어 있으면 runAgentQueryText 가 그 실행만 FALLBACK_AGENT_MODEL 로 돌린다(agent-query.ts).
+ * ⚠️ 이건 '선택'이지 '이번 실행에 실제로 쓰인 모델'이 아니다. 고른 모델이 막혀 있으면
+ * runAgentQueryText 가 그 실행만 fallbackModelFor(선택) 로 돌린다(agent-query.ts).
  */
 export function getAgentModel(): string {
   return readState().model;
@@ -148,7 +153,7 @@ export function getModelSettings(): AgentModelSettings {
     model: state.model,
     options: AGENT_MODEL_OPTIONS,
     primary: PRIMARY_AGENT_MODEL,
-    fallbackModel: FALLBACK_AGENT_MODEL,
+    fallbackModel: fallbackModelFor(state.model),
     fallback: state.fallback,
   };
 }
@@ -156,8 +161,8 @@ export function getModelSettings(): AgentModelSettings {
 /**
  * 모델 선택 저장. 허용 목록에 없는 id 면 throw(→ 라우트 400).
  *
- * 수동 선택은 자동 전환 상태를 **해제**한다. 그러지 않으면 사용자가 직접 Codex 로 되돌린 뒤에도
- * UI 에 "한도 소진으로 전환됨" 배지가 남아 현재 상태를 잘못 설명한다.
+ * 수동 선택은 임시 대체 상태를 **해제**한다. 그러지 않으면 사용자가 직접 다른 모델로 바꾼 뒤에도
+ * UI 에 "임시 대체" 배지가 남아 현재 상태를 잘못 설명한다.
  */
 export function saveAgentModel(id: unknown): AgentModelSettings {
   const model = validModel(id);
@@ -172,28 +177,31 @@ export function saveAgentModel(id: unknown): AgentModelSettings {
 }
 
 /**
- * Codex 를 못 쓴다는 사실을 기록한다(로그인 초기화·CLI 없음·정액제 한도 소진).
+ * 고른 모델을 못 쓴다는 사실을 기록한다(한도 소진·로그인 풀림 등).
  *
  * **선택 모델은 건드리지 않는다.** 실제 대체는 실행 시점에 한 번만 일어나고(agent-query),
- * 여기 남는 건 화면에 "지금 왜 Opus 로 돌고 있는지"를 설명할 근거뿐이다.
+ * 여기 남는 건 화면에 "지금 왜 다른 모델로 돌고 있는지"를 설명할 근거뿐이다.
+ *
+ * 실행 도중 사용자가 다른 모델을 골랐으면 기록하지 않는다 — 지금 선택과 무관한 사유가 화면에 남는다.
  *
  * 반환값은 '이번이 첫 기록인지'. 같은 모델에 대한 기록이 이미 있으면 `at`(처음 막힌 시각)을
  * 보존하고 사유만 갱신한다 — 매 실행마다 `at` 을 밀면 언제부터 막혔는지 알 수 없게 된다.
  */
-export function recordCodexFallback(fromModel: string, reason: string): boolean {
+export function recordModelFallback(fromModel: string, reason: string): boolean {
   const state = readState();
-  const first = state.fallback?.from !== fromModel;
+  if (state.model !== fromModel) return false;
+  const first = !state.fallback;
   writeState({
     ...state,
     fallback: {
       from: fromModel,
-      at: first ? new Date().toISOString() : state.fallback!.at,
+      at: state.fallback?.at ?? new Date().toISOString(),
       reason: reason.slice(0, 300),
     },
   });
   if (first) {
     log.warn(
-      `${fromModel} 사용 불가 감지 → 수집·큐레이션을 ${FALLBACK_AGENT_MODEL} 로 임시 대체 ` +
+      `${fromModel} 사용 불가 감지 → 수집·큐레이션을 ${fallbackModelFor(fromModel)} 로 임시 대체 ` +
         `(다음 실행에서 ${fromModel} 를 다시 확인). 사유: ${reason.slice(0, 200)}`
     );
   }
@@ -201,15 +209,15 @@ export function recordCodexFallback(fromModel: string, reason: string): boolean 
 }
 
 /**
- * Codex 가 다시 응답했을 때 임시 대체 상태를 해제한다.
+ * 고른 모델(`model`)이 다시 응답했을 때 임시 대체 상태를 해제한다. 다른 모델의 성공으로는 풀지 않는다.
  *
  * 복귀 조건이 "달력상의 어떤 시각"이 아니라 "실제로 한 번 성공했다"인 것이 이 설계의 핵심이다.
  * 한도가 언제 리셋되든, 로그인을 언제 다시 하든, 다음 실행이 성공하는 순간 저절로 풀린다.
  */
-export function clearCodexFallback(): boolean {
+export function clearModelFallback(model: string): boolean {
   const state = readState();
-  if (!state.fallback) return false;
+  if (state.fallback?.from !== model) return false;
   writeState({ ...state, fallback: null });
-  log.info(`${state.fallback.from} 정상 응답 확인 → 임시 대체 상태 해제`);
+  log.info(`${model} 정상 응답 확인 → 임시 대체 상태 해제`);
   return true;
 }

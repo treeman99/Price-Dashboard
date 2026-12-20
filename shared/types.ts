@@ -215,11 +215,13 @@ export interface AgentModelOption {
   label: string;
   /** 선택 화면 보조 설명. */
   description?: string;
+  /** 이 모델을 쓸 수 없을 때 그 실행만 대신할 모델 ID. */
+  fallbackModel: string;
 }
 
 /**
- * Codex 를 쓸 수 없어 임시로 대체 모델이 실행되고 있는 상태.
- * 다음 실행에서 Codex 가 정상 응답하거나 사용자가 직접 모델을 고르면 해제된다.
+ * 고른 모델을 쓸 수 없어 임시로 대체 모델이 실행되고 있는 상태.
+ * 다음 실행에서 고른 모델이 정상 응답하거나 사용자가 직접 모델을 고르면 해제된다.
  */
 export interface AgentModelFallbackState {
   /** 대체된 쪽 = 사용자가 골라 뒀지만 지금 쓸 수 없는 모델 ID. */
@@ -241,8 +243,8 @@ export interface AgentModelSettings {
   options: AgentModelOption[];
   /** 평상시 기본 모델 ID. */
   primary: string;
-  /** 선택 모델을 쓸 수 없을 때 대신 실행할 모델 ID. */
-  fallbackModel: string;
+  /** 지금 고른 모델을 쓸 수 없을 때 대신 실행할 모델 ID(선택에 따라 달라진다). */
+  fallbackModel: string | null;
   /** 임시 대체 중이면 그 내역, 아니면 null. */
   fallback: AgentModelFallbackState | null;
 }

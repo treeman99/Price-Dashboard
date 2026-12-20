@@ -13,7 +13,8 @@ process.env.DB_PATH = path.join(tmpDir, "price.db");
 process.env.STOCK_FETCH_DELAY_MS = "0";
 
 const { __setAgentQueryDepsForTest } = await import("../util/agent-query.ts");
-const { getAgentModel, FALLBACK_AGENT_MODEL } = await import("../util/model-store.ts");
+const { fallbackModelFor, getAgentModel, saveAgentModel } = await import("../util/model-store.ts");
+const { CodexUnavailableError } = await import("../util/codex-query.ts");
 const { curateStock } = await import("./curate.ts");
 const { refreshStock } = await import("./stock.ts");
 
@@ -28,11 +29,17 @@ const FULL = JSON.stringify({
 
 const calls: { model: unknown; prompt: string }[] = [];
 let replies: string[] = [];
+let codexDown = false;
 const run = async (prompt: string, options: unknown): Promise<string> => {
   calls.push({ model: (options as { model?: string }).model, prompt });
   return replies[calls.length - 1] ?? EMPTY;
 };
-const restore = __setAgentQueryDepsForTest({ runClaude: run, runCodex: run, recordFallback: () => false, clearFallback: () => false });
+const runCodex: typeof run = async (prompt, options) => {
+  const reply = await run(prompt, options);
+  if (codexDown) throw new CodexUnavailableError("Codex 로그인이 확인되지 않습니다");
+  return reply;
+};
+const restore = __setAgentQueryDepsForTest({ runClaude: run, runCodex, recordFallback: () => false, clearFallback: () => false });
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async () => {
   throw new Error("테스트에서는 네트워크를 쓰지 않는다");
@@ -47,6 +54,8 @@ after(() => {
 beforeEach(() => {
   calls.length = 0;
   replies = [];
+  codexDown = false;
+  saveAgentModel("claude-opus-5-5"); // 공용 기본 모델
 });
 
 const input = {
@@ -79,12 +88,27 @@ test("뉴스 0건이면 같은 모델로 검색을 강조해 다시 조사하고
   assert.match(calls[1].prompt, /반드시 WebSearch 부터/);
 });
 
-test("두 번째도 0건이면 Opus 로 조사한다", async () => {
-  replies = [EMPTY, EMPTY, FULL];
+test("★ 두 번째도 0건이면 다른 제공자의 모델로 조사한다(Opus 기본 → GPT, GPT 선택 → Opus)", async () => {
+  for (const [picked, other] of [
+    ["claude-opus-5-5", "gpt-6.2-sol"],
+    ["gpt-6.2-sol", "claude-opus-5-5"],
+    ["gpt-6.1-sol", "claude-opus-5-5"],
+  ]) {
+    saveAgentModel(picked);
+    calls.length = 0;
+    replies = [EMPTY, EMPTY, FULL];
+    const s = await curateStock(input);
+    assert.equal(s.source, "llm");
+    assert.equal(fallbackModelFor(picked), other);
+    assert.deepEqual(calls.map((c) => c.model), [picked, picked, other]);
+  }
+});
+
+test("마지막 재조사 모델이 막혀 있으면 0건이던 모델로 되돌아가지 않고 실패한다", async () => {
+  codexDown = true;
   const s = await curateStock(input);
-  assert.equal(s.source, "llm");
-  assert.notEqual(getAgentModel(), FALLBACK_AGENT_MODEL, "전제: 공용 모델은 Codex");
-  assert.deepEqual(calls.map((c) => c.model), [getAgentModel(), getAgentModel(), FALLBACK_AGENT_MODEL]);
+  assert.equal(s.source, "empty");
+  assert.deepEqual(calls.map((c) => c.model), ["claude-opus-5-5", "claude-opus-5-5", "gpt-6.2-sol"]);
 });
 
 test("끝까지 0건이면 성공이 아니라 빈 스냅샷이다(발송하지 않고 catch-up 이 다시 시도)", async () => {

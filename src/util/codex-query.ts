@@ -325,7 +325,7 @@ export function isChatGptAuthStatus(text: string): boolean {
 }
 
 /**
- * Codex CLI 인자. 추론은 medium 으로 고정한다 — 모델(공용 기본·보고서 모두 gpt-6.2-sol, 되돌리기용 6.1)과 무관하게 같다.
+ * Codex CLI 인자. 추론은 medium 으로 고정한다 — 모델(보고서·Opus 대체는 gpt-6.2-sol, 대시보드에서 6.1 도 고를 수 있다)과 무관하게 같다.
  * 2026-12-07 검토에서 실측한 큐레이션 한 번의 추론 토큰은 38~767개로 적어, high 로 올려도 얻을 것이 적고
  * 정액제 한도만 더 쓴다고 판단했다. 불필요한 하위 에이전트는 끈다.
  * 커스텀 권한 프로필은 빈 작업공간과 런타임 최소 경로만 읽게 해 auth.json 등 홈 디렉터리

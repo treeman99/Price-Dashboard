@@ -16,17 +16,17 @@ if [ -z "$NODE" ]; then
   exit 1
 fi
 if [ -z "$CODEX" ]; then
-  echo "⚠ codex CLI를 찾을 수 없습니다. Opus 5는 동작하지만 Codex 에이전트는 선택할 수 없습니다."
+  echo "⚠ codex CLI를 찾을 수 없습니다. Opus 5.5는 동작하지만 Codex 에이전트를 고를 수 없고, Opus를 못 쓸 때 대신 돌 모델도 없습니다."
 else
-  # 기본 모델(gpt-6.2-sol)은 최소 CLI 버전을 요구한다. 구버전은 모르는 모델에 HTTP 400
+  # gpt-6.2-sol(통합 보고서의 GPT, Opus 를 못 쓸 때의 대체 모델)은 최소 CLI 버전을 요구한다. 구버전은 모르는 모델에 HTTP 400
   # ("requires a newer version of Codex" 등)을 돌려주는데, 이건 한도/로그인 신호가 아니라서
   # 임시 대체가 걸리지 않고 수집이 그대로 실패한다. 설치 시점에 미리 경고한다.
   # 0.172.0 은 gpt-6.2-sol 을 실제 취합으로 확인한 가장 낮은 버전이다(2026-12-07, 0.177.4 도 확인).
   CODEX_VER="$("$CODEX" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   CODEX_MIN="0.172.0"
   if [ -n "$CODEX_VER" ] && [ "$(printf '%s\n%s\n' "$CODEX_MIN" "$CODEX_VER" | sort -V | head -1)" != "$CODEX_MIN" ]; then
-    echo "⚠ codex CLI $CODEX_VER 은(는) 기본 모델 gpt-6.2-sol 을 확인한 버전보다 낮습니다(필요: $CODEX_MIN+)."
-    echo "  npm install -g @openai/codex@latest 로 올리세요. 그전까지 Codex 수집은 400 으로 실패합니다."
+    echo "⚠ codex CLI $CODEX_VER 은(는) gpt-6.2-sol 을 확인한 버전보다 낮습니다(필요: $CODEX_MIN+)."
+    echo "  npm install -g @openai/codex@latest 로 올리세요. 그전까지 Codex 실행(보고서 GPT·Opus 대체)은 400 으로 실패합니다."
   fi
 fi
 if [ ! -f "$TSX_CLI" ]; then

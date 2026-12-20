@@ -2,6 +2,12 @@ import { query, type Options, type SDKMessage } from "@anthropic-ai/claude-agent
 import { log } from "./log.ts";
 import { isCodexModel, isCodexUnavailableError, runCodexQueryText } from "./codex-query.ts";
 import { isAntigravityModel, runAntigravityQueryText } from "./antigravity-query.ts";
+import {
+  ClaudeUnavailableError,
+  classifyClaudeFailureText,
+  classifySdkErrorCode,
+  isClaudeUnavailableError,
+} from "./claude-errors.ts";
 import { briefToolInput, emitQueryTrace } from "./agent-trace.ts";
 import {
   createDeadline,
@@ -9,7 +15,7 @@ import {
   suggestTickMs,
   type Deadline,
 } from "./deadline.ts";
-import { FALLBACK_AGENT_MODEL, clearCodexFallback, recordCodexFallback } from "./model-store.ts";
+import { clearModelFallback, fallbackModelFor, recordModelFallback } from "./model-store.ts";
 
 /**
  * **대체 모델 실행에 주는 자체 예산.** 원 타임아웃과 완전히 독립이다.
@@ -60,7 +66,7 @@ export interface AgentQueryDeps {
     jsonSchema?: Record<string, unknown>
   ) => Promise<string>;
   recordFallback: (fromModel: string, reason: string) => boolean;
-  clearFallback: () => boolean;
+  clearFallback: (model: string) => boolean;
   sdkQuery: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 }
 
@@ -69,8 +75,8 @@ const defaultDeps: AgentQueryDeps = {
   runClaude: runClaudeAgentQueryText,
   runAntigravity: runAntigravityQueryText,
   sdkQuery: query,
-  recordFallback: recordCodexFallback,
-  clearFallback: clearCodexFallback,
+  recordFallback: recordModelFallback,
+  clearFallback: clearModelFallback,
 };
 
 let deps: AgentQueryDeps = defaultDeps;
@@ -104,8 +110,7 @@ export function preview(text: string, max = 400): string {
  *
  * `You've hit your limit · resets 6pm (Asia/Seoul)` 은 Claude CLI 의 한도 통보 형태다.
  * 목록에 없던 동안 이 47자짜리 결과가 '성공'으로 통과해 빈 스냅샷만 남겼다(로그 실측).
- * 한도 소진 시 자동 전환의 도착지가 Claude 이므로, 이 문구가 조용하면 전환 후 실패가
- * 그대로 묻힌다.
+ * 공용 기본 모델이 Claude 이므로, 이 문구가 조용하면 GPT 대체도 발화하지 않는다.
  *
  * ⚠️ 한도 문구에는 **라벨이 붙는다.** Agent SDK 가 번들한 Claude Code CLI
  * 는 `You've hit your ${라벨}` 로 문장을 만들고, 라벨은 `limit` / `session limit`(5시간) /
@@ -120,9 +125,12 @@ export function preview(text: string, max = 400): string {
  * 세션이 만료돼 갱신까지 실패했을 때의 통보다. 이 72자가 목록에 없어 로또 전략 갱신이
  * "JSON 미발견" 으로 끝났다(2026-10-04 실측). 근본 원인은 is_error 결과를 성공으로 읽은
  * 스트림 해석(runClaudeAgentQueryText)이고 거기서 막지만, 이 목록은 방어 심층으로 함께 둔다.
+ *
+ * 이 목록은 '결과가 사실은 실패 통보인지'만 본다. 그 실패가 **한도·로그인**이라 다른 모델로 살릴 것인지는
+ * claude-errors.ts 가 가른다.
  */
 const FAILURE_SIGNALS =
-  /^\s*(API Error:|Claude AI usage limit reached|You'?ve hit your (?:\w+ ){0,2}limit|Credit balance is too low|Invalid API key|Not logged in|OAuth token has expired|Failed to authenticate|OAuth session expired|Please run \/login|Execution error)/i;
+  /^\s*(API Error:|Claude AI usage limit reached|You'?ve hit your (?:\w+ ){0,2}limit|Credit balance is too low|Invalid API key|Not logged in|OAuth token (?:has expired|revoked)|Failed to authenticate|OAuth session expired|Login expired|You'?re out of (?:extra usage|usage credits)|Please run \/login|Execution error)/i;
 
 /** 결과 텍스트가 '성공을 가장한 실패 통보'인지. */
 export function isFailureSignal(text: string): boolean {
@@ -132,9 +140,13 @@ export function isFailureSignal(text: string): boolean {
 /**
  * 선택 모델에 따라 Claude Agent SDK 또는 Codex CLI를 실행해 마지막 결과 텍스트를 반환한다.
  *
- * Codex 를 골랐으면 **실행할 때마다 Codex 가용성을 먼저 확인**하고(runCodexQueryText 첫 단계),
- * 못 쓰는 상태면 그 실행만 대체 모델로 살린다. 사용자의 선택은 그대로 두고 다음 실행에서 다시
- * 확인하므로 복귀 시점을 달력에 고정할 필요가 없다 — 예전의 주간 복귀 cron 이 하던 일이다.
+ * **실행할 때마다 고른 모델을 먼저 부르고**, 못 쓰는 상태면 그 실행만 다른 제공자의 모델로 살린다(Opus ↔ GPT,
+ * model-store 의 fallbackModelFor). 사용자의 선택은 그대로 두고 다음 실행에서 다시 확인하므로 복귀 시점을
+ * 달력에 고정할 필요가 없다 — 예전의 주간 복귀 cron 이 하던 일이다.
+ *
+ * '못 쓰는 상태'의 범위는 제공자마다 다르다.
+ * - Claude: 한도 소진·로그인 풀림만(claude-errors.ts, 2026-12-20 사용자 결정).
+ * - Codex: 로그인 초기화·CLI 없음·한도·시간 초과·백엔드 연결 실패(codex-query.ts).
  *
  * Claude 경로의 핵심: **타임아웃/중단 가드**. query 가 응답을 받지 못하고 멈추면(transport 정지 등)
  * `for await` 루프가 영원히 대기하고, 호출부의 `running` 플래그가 영구히 잠겨
@@ -147,9 +159,9 @@ export function isFailureSignal(text: string): boolean {
  */
 export interface AgentQueryExtra {
   /**
-   * true 면 **요청 모델만** 쓴다: Codex 를 못 써도 대체 모델(Opus)로 넘어가지 않고 오류를 그대로
-   * 던지며, model.json 의 대체 이력도 건드리지 않는다. 일일 보고서처럼 "지정 모델을 다른 모델로
-   * 바꾸지 않는다"가 계약인 호출부가 쓴다. 대시보드의 평소 수집은 기본값(false)으로 기존 대체를 유지한다.
+   * true 면 **요청 모델만** 쓴다: 그 모델을 못 써도 대체 모델로 넘어가지 않고 오류를 그대로
+   * 던지며, model.json 의 대체 이력도 건드리지 않는다. 일일 보고서·로또처럼 "지정 모델을 다른 모델로
+   * 바꾸지 않는다"가 계약인 호출부가 쓴다. 대시보드의 평소 수집은 기본값(false)으로 대체를 쓴다.
    */
   strictModel?: boolean;
   /**
@@ -170,33 +182,46 @@ export async function runAgentQueryText(
     // Gemini 는 대체 경로가 없다 — 실패는 그대로 호출부의 실패다.
     return validateFinalText(await deps.runAntigravity(prompt, options, timeoutMs, label, extra.jsonSchema), label);
   }
-  if (!isCodexModel(options.model)) {
-    return deps.runClaude(prompt, options, timeoutMs, label);
-  }
 
+  const model = String(options.model ?? "");
   let finalText: string;
   try {
-    finalText = await deps.runCodex(prompt, options, timeoutMs, label);
+    finalText = await runOnProvider(prompt, options, timeoutMs, label);
   } catch (e) {
-    // 가용성 문제(로그인 초기화·CLI 없음·한도·시간 초과·백엔드 연결 실패)만 대체로 넘긴다.
-    // 연결 실패는 runCodexQueryText 가 1분 뒤 한 번 더 시도한 뒤에야 여기로 온다(04:00 증시 펄스 사고).
-    // 나머지(프롬프트 오류·파싱 실패 등)는 진짜 실패라 그대로 올린다 — 그것까지 대체로 넘기면
-    // Codex 경로의 버그가 Opus 실행에 묻혀 영원히 드러나지 않는다.
-    if (extra.strictModel || !isCodexUnavailableError(e)) throw e;
-    return runOnFallbackModel(prompt, options, label, e);
+    // 가용성 문제만 대체로 넘긴다. Codex 연결 실패는 runCodexQueryText 가 1분 뒤 한 번 더 시도한 뒤에야 여기로
+    // 온다(04:00 증시 펄스 사고). 나머지(프롬프트 오류·파싱 실패 등)는 진짜 실패라 그대로 올린다 — 그것까지
+    // 대체로 넘기면 고른 모델 쪽의 문제가 대체 실행에 묻혀 영원히 드러나지 않는다.
+    const unavailable = isCodexUnavailableError(e) || isClaudeUnavailableError(e);
+    const to = extra.strictModel || !unavailable ? null : fallbackModelFor(model);
+    if (!to) throw e;
+    return runOnFallbackModel(prompt, options, label, e as Error, to);
   }
-  // 여기까지 왔다 = Codex 가 살아서 답했다. 대체 상태 해제는 오직 이 성공에만 걸어 둔다.
-  // (대체 모델이 성공한 것으로는 풀지 않는다. Codex 는 여전히 죽어 있고, 화면의 '임시 대체'
+  // 여기까지 왔다 = 고른 모델이 살아서 답했다. 대체 상태 해제는 오직 이 성공에만 걸어 둔다.
+  // (대체 모델이 성공한 것으로는 풀지 않는다. 고른 모델은 여전히 막혀 있고, 화면의 '임시 대체'
   //  배지는 그 사실을 설명하는 유일한 근거다.)
-  if (!extra.strictModel) deps.clearFallback();
-  return validateFinalText(finalText, label);
+  if (!extra.strictModel) deps.clearFallback(model);
+  return finalText;
+}
+
+/** 모델의 제공자 실행기를 한 번 부르고 응답을 검증한다(Claude 경로는 안에서 검증한다). 대체 판단은 하지 않는다. */
+async function runOnProvider(
+  prompt: string,
+  options: Omit<Options, "abortController">,
+  timeoutMs: number,
+  label: string
+): Promise<string> {
+  if (!isCodexModel(options.model)) return deps.runClaude(prompt, options, timeoutMs, label);
+  return validateFinalText(await deps.runCodex(prompt, options, timeoutMs, label), label);
 }
 
 /**
- * Codex 를 쓸 수 없을 때 **이번 실행만** 대체 모델(FALLBACK_AGENT_MODEL)로 살린다.
+ * 고른 모델을 쓸 수 없을 때 **이번 실행만** 대체 모델(`to`)로 살린다.
  *
  * 기록만 하고 던지면 그 수집은 통째로 빈 스냅샷이 된다 — 로그인은 아무 때나 풀리고 한도는
  * 정오에도 소진되므로 "다음 수집부터 정상"은 하루치 결과를 버리는 것과 같다.
+ *
+ * ⚠️ **대체의 대체는 없다.** 실행기를 바로 부르므로 대체 모델까지 막히면 그 오류로 끝난다. Opus 와 GPT 가 서로의
+ * 대체라서, 여기서 runAgentQueryText 를 다시 부르면 둘 다 막힌 날 끝없이 되부른다.
  *
  * ⚠️ **예산은 원 타임아웃과 무관하게 새로 준다**(FALLBACK_TIMEOUT_MS 주석 참고). 예전의
  * "원 예산 잔여분을 넘기고 1분 미만이면 건너뜀" 규칙은 폴백을 100% 무력화하던 장본인이다.
@@ -205,24 +230,20 @@ async function runOnFallbackModel(
   prompt: string,
   options: Omit<Options, "abortController">,
   label: string,
-  cause: Error
+  cause: Error,
+  to: string
 ): Promise<string> {
   const from = String(options.model);
   const first = deps.recordFallback(from, cause.message);
   const note = first
-    ? `${from} 사용 불가 → 이번 실행은 ${FALLBACK_AGENT_MODEL} 로 대체 (다음 실행에서 재확인)`
-    : `${from} 사용 불가 지속 → 이번 실행도 ${FALLBACK_AGENT_MODEL} 로 대체`;
+    ? `${from} 사용 불가 → 이번 실행은 ${to} 로 대체 (다음 실행에서 재확인)`
+    : `${from} 사용 불가 지속 → 이번 실행도 ${to} 로 대체`;
 
   log.warn(
     `${label}: ${note} — 자체 예산 ${Math.round(FALLBACK_TIMEOUT_MS / 1000)}초로 즉시 재시도. ` +
       `원인: ${preview(cause.message, 300)}`
   );
-  return deps.runClaude(
-    prompt,
-    { ...options, model: FALLBACK_AGENT_MODEL },
-    FALLBACK_TIMEOUT_MS,
-    `${label}(임시 대체)`
-  );
+  return runOnProvider(prompt, { ...options, model: to }, FALLBACK_TIMEOUT_MS, `${label}(임시 대체)`);
 }
 
 /**
@@ -278,9 +299,13 @@ async function runClaudeAgentQueryText(
       ...(error ? { error: preview(error, 300) } : {}),
     });
   let nonSuccessSubtype: string | null = null;
+  let nonSuccessDetail = "";
   // is_error:true 로 끝난 success 결과의 본문(= 오류 문구). 아래 catch 의 '결과 살리기' 분기가
   // 이것을 결과로 착각하지 않도록 finalText 와 따로 든다.
   let errorResultText: string | null = null;
+  // 마지막 응답 메시지에 SDK 가 붙인 오류 종류(rate_limit·authentication_failed …). 정상 응답이 오면 지운다 —
+  // 중간에 한 번 걸렸다가 CLI 재시도로 풀린 오류를 최종 실패의 원인으로 읽지 않기 위해서다.
+  let lastErrorCode: string | null = null;
   const heartbeat = setInterval(
     () => {
       log.info(
@@ -300,6 +325,7 @@ async function runClaudeAgentQueryText(
       }
       if (msg.type === "assistant") {
         turns += 1;
+        lastErrorCode = msg.error ?? null;
         const content = (msg as { message?: { content?: unknown } }).message?.content;
         if (Array.isArray(content)) {
           for (const c of content as { type?: string; name?: string; input?: unknown }[]) {
@@ -327,7 +353,11 @@ async function runClaudeAgentQueryText(
           // 없으므로 호출부에는 "결과가 비어 있습니다"로만 보여, 작업량이 상한을 넘었다는
           // 사실이 드러나지 않는다. 상한 조정 판단에 필요한 정보라 명시적으로 남긴다.
           nonSuccessSubtype = msg.subtype;
-          log.warn(`${label}: 비정상 종료 — subtype=${msg.subtype} (${turns}턴, 도구 ${toolCalls}회)`);
+          nonSuccessDetail = (msg.errors ?? []).join(" · ");
+          log.warn(
+            `${label}: 비정상 종료 — subtype=${msg.subtype} (${turns}턴, 도구 ${toolCalls}회)` +
+              (nonSuccessDetail && `: ${preview(nonSuccessDetail)}`)
+          );
         }
       }
     }
@@ -335,12 +365,12 @@ async function runClaudeAgentQueryText(
     if (timedOut) throw agentTimeoutError(timeoutMs, deadline, turns, toolCalls);
     // 오류 결과 뒤의 종료 오류는 '종료 단계 잡음'이 아니라 그 오류의 연장이다 — 하위 CLI 는 오류
     // 결과를 내보낸 뒤 "returned an error result" 로 스트림을 끊는다. 살릴 결과가 애초에 없다.
-    if (errorResultText !== null) throw agentApiError(errorResultText);
+    if (errorResultText !== null) throw claudeApiError(errorResultText, lastErrorCode);
     // 이미 success 결과를 받아둔 뒤에 스트림이 터지는 경우가 실제로 있다(하위 CLI 프로세스가
     // 결과를 내보내고 나서 종료 코드 1로 죽는 사례를 실측). 그대로 rethrow 하면 멀쩡히 받아온
     // 큐레이션 결과를 통째로 버리고 빈 스냅샷으로 저하되는데, 결과가 손에 있는 이상 그건 손해다.
     // 종료 단계의 잡음은 경고만 남기고 결과를 살린다. 결과가 없으면 진짜 실패이므로 rethrow.
-    if (!finalText) throw e;
+    if (!finalText) throw asClaudeUnavailable(e as Error, lastErrorCode);
     log.warn(
       `${label}: 결과 수신 후 스트림 종료 오류(무시하고 결과 사용) — ${(e as Error).message} · 수신 ${finalText.length}자: ${preview(finalText)}`
     );
@@ -352,7 +382,7 @@ async function runClaudeAgentQueryText(
   // abort 가 예외 없이 스트림을 끝낸 경우도 타임아웃으로 처리
   if (timedOut) throw agentTimeoutError(timeoutMs, deadline, turns, toolCalls);
   // 스트림이 예외 없이 끝났어도 오류 결과는 실패다(종료 오류가 따라오는지는 CLI 판본에 달렸다).
-  if (errorResultText !== null) throw agentApiError(errorResultText);
+  if (errorResultText !== null) throw claudeApiError(errorResultText, lastErrorCode);
 
   log.info(
     `${label}: 완료 — 유효 ${Math.round(deadline.elapsedMs() / 1000)}초` +
@@ -363,8 +393,12 @@ async function runClaudeAgentQueryText(
   // 결과 없이 비정상 종료(maxTurns 소진 등)한 경우. "결과가 비어 있습니다"로 뭉뚱그리면 무엇을
   // 조정해야 할지(상한? 타임아웃? 작업량?) 알 수 없으므로 종료 사유와 소진량을 그대로 올린다.
   if (!finalText && nonSuccessSubtype) {
-    throw new Error(
-      `Agent 비정상 종료(${nonSuccessSubtype}) — ${turns}턴, 도구 ${toolCalls}회 소진`
+    throw asClaudeUnavailable(
+      new Error(
+        `Agent 비정상 종료(${nonSuccessSubtype}) — ${turns}턴, 도구 ${toolCalls}회 소진` +
+          (nonSuccessDetail && ` · ${preview(nonSuccessDetail, 300)}`)
+      ),
+      lastErrorCode
     );
   }
 
@@ -373,6 +407,7 @@ async function runClaudeAgentQueryText(
   // 통과시키면 호출부는 "성공했는데 JSON 이 없네" 로 오해해 빈 결과를 정상 저장한다 — 조용한
   // 실패라 며칠간 아무도 모른다. 여기서 실패로 승격시켜 호출부의 저하 경로(빈 스냅샷 + notes)를
   // 타게 한다.
+  if (isFailureSignal(finalText)) throw claudeApiError(finalText, lastErrorCode);
   const validated = validateFinalText(finalText, label);
   trace(true);
   return validated;
@@ -409,6 +444,19 @@ function agentTimeoutError(
  */
 function agentApiError(text: string): Error {
   return new Error(`Agent API 오류: ${preview(text, 300) || "(본문 없음)"}`);
+}
+
+/** Claude 경로의 실패 통보. 한도·로그인 문제면 대체 대상(ClaudeUnavailableError)으로 올린다. 메시지는 같다. */
+function claudeApiError(text: string, sdkErrorCode: string | null): Error {
+  const error = agentApiError(text);
+  const kind = classifySdkErrorCode(sdkErrorCode) ?? classifyClaudeFailureText(text);
+  return kind ? new ClaudeUnavailableError(error.message, kind) : error;
+}
+
+/** 결과 본문 없이 끝난 실행(스트림 예외·비정상 종료). SDK 오류 종류나 오류 문구가 한도·로그인일 때만 대체 대상으로 바꾼다. */
+function asClaudeUnavailable(error: Error, sdkErrorCode: string | null): Error {
+  const kind = classifySdkErrorCode(sdkErrorCode) ?? classifyClaudeFailureText(error.message);
+  return kind ? new ClaudeUnavailableError(error.message, kind) : error;
 }
 
 /** 제공자와 무관하게 마지막 응답에 동일한 실패·JSON 진단 규칙을 적용한다. */

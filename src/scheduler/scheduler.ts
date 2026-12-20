@@ -986,9 +986,9 @@ function registerCrons() {
     `스케줄러: 보존 정책 매일 ${RETENTION_LABEL} (증시 ${getTabSettings().stock.historyRetentionDays}일 초과분 정리)`
   );
 
-  // ⚠️ 수집 모델 '주간 복귀' cron 은 없다(2026-08-01 제거). Codex 복귀를 요일에 고정하니
-  // 그 시각에 맥이 꺼져 있거나 Codex 가 예정과 다르게 살아나면 어긋났다. 지금은 실행할 때마다
-  // Codex 를 확인해 그 실행만 대체하므로(agent-query.ts) 되돌릴 스케줄 자체가 필요 없다.
+  // ⚠️ 수집 모델 '주간 복귀' cron 은 없다(2026-08-01 제거). 복귀를 요일에 고정하니
+  // 그 시각에 맥이 꺼져 있거나 한도가 예정과 다르게 풀리면 어긋났다. 지금은 실행할 때마다
+  // 고른 모델을 확인해 그 실행만 대체하므로(agent-query.ts) 되돌릴 스케줄 자체가 필요 없다.
 
   // 로또 주간 사이클(매주 1회). 채점 → 전략 갱신 → 다음 회차 번호 확정까지 한 번에 한다.
   scheduleGroup("lotto-cycle", s.lotto, "로또 주간 사이클", () => void safeRunLottoCycle("schedule"));
@@ -1038,7 +1038,7 @@ const CATCHUP_STEPS: { label: string; run: () => Promise<void> }[] = [
   { label: "증시(us)", run: () => checkStockCatchup("us") },
   // 통합 보고서는 증시 뒤 — 정시 등록 순서와 같은 이유(시간에 민감한 브리핑 먼저).
   { label: "통합 보고서", run: checkReportCatchup },
-  // 모델 복귀 catch-up 은 없다 — 복귀가 시각이 아니라 '다음 실행의 Codex 확인'에 달려 있어
+  // 모델 복귀 catch-up 은 없다 — 복귀가 시각이 아니라 '다음 실행에서 고른 모델이 답하는지'에 달려 있어
   // 서버가 꺼져 있던 구간에 놓칠 이벤트 자체가 없다.
   // 로또: 놓친 일요일 사이클(맥이 자고 있었던 경우)과 예약된 재시도를 확인한다.
   // 다음 회차 추천 번호가 아직 없는 상태(배포 직후)도 여기서 채워진다.
