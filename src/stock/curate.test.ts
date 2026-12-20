@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildPrompt,
+  krPhase,
   extractJson,
   normalizeVerdict,
   normalizeAttention,
@@ -108,6 +109,43 @@ test("buildPrompt(kr) — 한국장 개장 전 프리뷰 문구와 KR 전용 주
   // 미국장 전용 주제는 들어오면 안 된다.
   assert.doesNotMatch(p, /프리마켓/);
   assert.doesNotMatch(p, /FOMC/);
+});
+
+test("buildPrompt(kr) — 17:00 슬롯은 마감 후, 장중 실행은 장중 문구로 시각과 맞춘다(08:00 문구는 그대로)", () => {
+  const at = (now: string) => buildPrompt(krInput({ now }));
+  const before = at("2026-07-17 08:00");
+  assert.ok(
+    before.includes(
+      "이 브리핑은 **한국장 개장 전(09:00 개장) 프리뷰**다. 오늘 2026-07-17 한국장을 앞두고\n알아야 할 사실을 정리한다.\n\n⛔ **도구는"
+    ),
+    "아침 브리핑 첫머리는 한 글자도 바뀌지 않는다"
+  );
+  assert.match(before, /1\. 코스피·코스닥 시황과 전일 마감 배경\n/);
+
+  const after = at("2026-07-17 17:00");
+  assert.match(after, /한국장 마감 후 정리/);
+  assert.match(after, /정규장은 15:30 에 이미 끝났고/);
+  assert.match(after, /다음 거래일을 앞두고/);
+  assert.doesNotMatch(after, /개장 전|한국장을 앞두고/);
+
+  const open = at("2026-07-17 10:20");
+  assert.match(open, /한국장 장중 점검/);
+  assert.doesNotMatch(open, /개장 전|마감 후 정리/);
+  // 조사 주제 수·분류·출력 형식은 세 시점이 같다.
+  const tail = (p: string) => p.slice(p.indexOf("6. 글로벌 무역·관세 이슈"));
+  assert.equal(tail(after), tail(before));
+  assert.equal(tail(open), tail(before));
+});
+
+test("krPhase — 정규장 09:00~15:30 경계, 거래일이 오늘이 아니거나 시각을 모르면 개장 전", () => {
+  const d = "2026-07-17";
+  assert.equal(krPhase(`${d} 08:59`, d), "before");
+  assert.equal(krPhase(`${d} 09:00`, d), "open");
+  assert.equal(krPhase(`${d} 15:29`, d), "open");
+  assert.equal(krPhase(`${d} 15:30`, d), "after");
+  assert.equal(krPhase("2026-07-16 17:00", d), "before");
+  assert.equal(krPhase(`${d} 17:00`, null), "before");
+  assert.equal(krPhase("", d), "before");
 });
 
 test("buildPrompt(us) — 어젯밤 결산 + 오늘 밤 프리뷰 두 성격을 모두 담는다", () => {
