@@ -7,6 +7,7 @@ import {
   parseRssEntries,
   inWindow,
   fetchChannelUploadsDetailed,
+  fetchUploadsForChannels,
 } from "./channels.ts";
 
 // 실제 유튜브 RSS(feeds/videos.xml) 마크업 조각 — 합성이 아니라 라이브 응답에서 캡처.
@@ -108,5 +109,61 @@ test("fetchChannelUploadsDetailed: 실패하면 이유(HTTP 상태·네트워크
     assert.ok(ok.videos.length > 0);
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+// ── 일시 실패 재시도(2026-12-20) ──
+// 실측: 보고서가 17:00 정각에 시작한 5회 모두 추천 채널 24개 중 11~17개가 HTTP 503. 같은 채널도 회차마다 성공·실패가 바뀐다(채널 문제가 아님).
+
+function rssServer(plan: Record<string, Array<number | "throw">>) {
+  const calls: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    const id = new URL(String(url)).searchParams.get("channel_id")!;
+    const step = plan[id]?.[calls.filter((c) => c === id).length] ?? 200;
+    calls.push(id);
+    if (step === "throw") throw new TypeError("fetch failed");
+    return new Response(step === 200 ? REAL_RSS : "x", { status: step });
+  }) as typeof fetch;
+  return { calls, restore: () => void (globalThis.fetch = real) };
+}
+
+test("fetchUploadsForChannels: 503·네트워크 실패만 모아 다시 부르고, 성공한 채널은 다시 부르지 않는다", async () => {
+  const s = rssServer({ UCa: [503], UCb: [503, 503], UCc: ["throw"], UCd: [404, 200], UCe: [] });
+  const waits: number[] = [];
+  try {
+    const r = await fetchUploadsForChannels(["UCa", "UCb", "UCc", "UCd", "UCe", "UCa"], {
+      delaysMs: [10, 20, 30],
+      wait: async (ms) => void waits.push(ms),
+    });
+    assert.deepEqual([...r.keys()], ["UCa", "UCb", "UCc", "UCd", "UCe"], "같은 채널은 한 번만");
+    for (const id of ["UCa", "UCb", "UCc", "UCe"]) assert.equal(r.get(id)!.ok, true, id);
+    assert.deepEqual(r.get("UCd"), { ok: false, videos: [], failure: "HTTP 404" }, "404 는 다시 불러도 같다");
+    assert.deepEqual(waits, [10, 20], "모두 풀리면 남은 재시도는 하지 않는다");
+    assert.equal(s.calls.filter((c) => c === "UCe").length, 1);
+    assert.equal(s.calls.filter((c) => c === "UCd").length, 1);
+    assert.equal(s.calls.filter((c) => c === "UCb").length, 3);
+  } finally {
+    s.restore();
+  }
+});
+
+test("fetchUploadsForChannels: 끝까지 실패하면 마지막 이유를 남기고, 정상 회차에는 기다림이 없다", async () => {
+  const down = rssServer({ UCa: [503, 503, 503, 503] });
+  try {
+    const r = await fetchUploadsForChannels(["UCa"], { delaysMs: [1, 1], wait: async () => {} });
+    assert.deepEqual(r.get("UCa"), { ok: false, videos: [], failure: "HTTP 503" });
+    assert.equal(down.calls.length, 3, "첫 시도 + 재시도 2번");
+  } finally {
+    down.restore();
+  }
+  const ok = rssServer({});
+  try {
+    let waited = 0;
+    await fetchUploadsForChannels(["UCa", "UCb"], { wait: async () => void waited++ });
+    assert.equal(waited, 0);
+    assert.equal(ok.calls.length, 2);
+  } finally {
+    ok.restore();
   }
 });

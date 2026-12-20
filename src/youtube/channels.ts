@@ -198,21 +198,71 @@ export async function resolveChannelId(query: string): Promise<string | null> {
   return id;
 }
 
-/** channelId 의 RSS 최근 업로드(최신 15개). 실패 시 빈 배열. */
-export async function fetchChannelUploads(channelId: string): Promise<RssVideo[]> {
-  return (await fetchChannelUploadsDetailed(channelId)).videos;
-}
-
 /**
- * fetchChannelUploads 와 같지만 **실패와 '업로드 없음'을 구분**해 돌려준다. 일일 보고서는 원자료
+ * channelId 의 RSS 최근 업로드(최신 15개). **실패와 '업로드 없음'을 구분**해 돌려준다. 일일 보고서는 원자료
  * 출처별 성공·실패를 기록하고, 실패한 채널 구간을 성공으로 처리하지 않아야 한다.
  */
 export async function fetchChannelUploadsDetailed(
   channelId: string
-): Promise<{ ok: boolean; videos: RssVideo[]; failure?: string }> {
+): Promise<ChannelUploads> {
   const r = await fetchTextDetailed(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`);
   if (!r.text) return { ok: false, videos: [], failure: r.failure };
   return { ok: true, videos: parseRssEntries(r.text) };
+}
+
+export interface ChannelUploads {
+  ok: boolean;
+  videos: RssVideo[];
+  failure?: string;
+}
+
+/**
+ * 첫 시도에서 일시 실패한 채널만 모아 이 간격으로 다시 부른다(합계 23초). 실측(2026-12-11~20): 보고서가 17:00 **정각**에 시작한
+ * 5회 모두 추천 채널 24개 중 11~17개가 HTTP 503 이었고, 17:04 이후·09:00 시작은 0건이었다. 같은 채널도 회차마다 성공·실패가 바뀌어
+ * 요청마다 따로 실패하는 것이라 짧은 재시도로 풀린다. 정상 회차에는 기다림이 없다.
+ */
+const RSS_RETRY_DELAYS_MS = [2_000, 6_000, 15_000];
+const RSS_CONCURRENCY = 4;
+
+/** 다시 부르면 풀릴 수 있는 실패인지. 404(없는 채널) 같은 확정 응답은 다시 부르지 않는다. */
+function isTransientRssFailure(failure: string | undefined): boolean {
+  return /^(?:HTTP (?:5\d\d|429)|시간 초과|네트워크)/.test(failure ?? "");
+}
+
+/**
+ * channelId 목록의 RSS 를 한 번에(동시 4건) 가져온다. 일시 실패(5xx·429·시간 초과·네트워크)만 라운드로 재시도하며,
+ * 채널마다 따로 기다리지 않아 실패가 몰려도 늘어나는 시간은 간격의 합을 크게 넘지 않는다. channelId → 결과 Map.
+ */
+export async function fetchUploadsForChannels(
+  channelIds: string[],
+  opts: { delaysMs?: number[]; wait?: (ms: number) => Promise<void> } = {}
+): Promise<Map<string, ChannelUploads>> {
+  const delays = opts.delaysMs ?? RSS_RETRY_DELAYS_MS;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const startedAt = Date.now();
+  const out = new Map<string, ChannelUploads>();
+  let pending = [...new Set(channelIds)];
+  const total = pending.length;
+  let firstFailures = 0;
+  for (let round = 0; ; round++) {
+    for (let i = 0; i < pending.length; i += RSS_CONCURRENCY) {
+      await Promise.all(
+        pending.slice(i, i + RSS_CONCURRENCY).map(async (id) => void out.set(id, await fetchChannelUploadsDetailed(id)))
+      );
+    }
+    pending = pending.filter((id) => !out.get(id)!.ok && isTransientRssFailure(out.get(id)!.failure));
+    if (round === 0) firstFailures = pending.length;
+    if (!pending.length || round >= delays.length) {
+      if (firstFailures) {
+        log.info(
+          `유튜브 RSS 재시도 — 첫 시도 일시 실패 ${firstFailures}/${total}개 → 재시도 ${round}번 뒤 남은 실패 ${pending.length}개` +
+            `${pending.length ? ` (${out.get(pending[0])!.failure})` : ""}, ${Math.round((Date.now() - startedAt) / 1000)}초`
+        );
+      }
+      return out;
+    }
+    await wait(delays[round]);
+  }
 }
 
 /**
@@ -227,23 +277,16 @@ export async function harvestFreshUploads(channelQueries: string[], window: Rece
   const uniq = Array.from(new Set(channelQueries.map((s) => s.trim()).filter(Boolean)));
   const seen = new Set<string>();
   const out: RssVideo[] = [];
-  const CONCURRENCY = 4;
-  for (let i = 0; i < uniq.length; i += CONCURRENCY) {
-    const batch = uniq.slice(i, i + CONCURRENCY);
-    const results = await Promise.all(
-      batch.map(async (q): Promise<RssVideo[]> => {
-        const id = await resolveChannelId(q);
-        if (!id) return [];
-        const ups = await fetchChannelUploads(id);
-        return ups.filter((v) => checkRecency(v, window).ok);
-      })
-    );
-    for (const vids of results) {
-      for (const v of vids) {
-        if (seen.has(v.videoId)) continue;
-        seen.add(v.videoId);
-        out.push(v);
-      }
+  const ids: string[] = [];
+  for (let i = 0; i < uniq.length; i += RSS_CONCURRENCY) {
+    const found = await Promise.all(uniq.slice(i, i + RSS_CONCURRENCY).map(resolveChannelId));
+    ids.push(...found.filter((id): id is string => !!id));
+  }
+  for (const { videos } of (await fetchUploadsForChannels(ids)).values()) {
+    for (const v of videos) {
+      if (!checkRecency(v, window).ok || seen.has(v.videoId)) continue;
+      seen.add(v.videoId);
+      out.push(v);
     }
   }
   // Shorts 제거: 시드가 숏츠로 채워지면(채널당 상한·카테고리 슬라이스) 정상 영상이 밀려나므로
