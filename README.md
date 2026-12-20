@@ -128,8 +128,8 @@ curl -s -X PUT localhost:7777/api/schedule -H 'content-type: application/json' \
 - **macOS** (launchd 서비스 등록 기준) / **Node.js 18 이상** (`node -v`로 확인, 권장 20+)
 - (선택) 네이버 개발자센터 검색 API 키 — 팝업·전시 탭의 webkr/blog 보강용. https://developers.naver.com/
 - (선택) Anthropic Console API 키 — Opus 5.5 큐레이션용
-- `@anthropic-ai/claude-agent-sdk` **0.3.280 이상** — `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다
-  (0.1.x 는 HTTP 400 `claude_code_version_too_old`). `npm install` 로 package.json 의 범위를 따라간다
+- `@anthropic-ai/claude-agent-sdk` **0.3.346 고정** — package.json 에 범위(`^`) 없이 적어 비교 실험을 마친 버전만 설치한다
+  (2026-12-20). `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다(0.1.x 는 HTTP 400 `claude_code_version_too_old`)
 - Codex CLI **0.172.0 이상** + ChatGPT 로그인 — **기본 모델(Codex 6.2 Sol, `gpt-6.2-sol`)** 이 정액제 크레딧을 쓴다
   (0.172.0·0.177.4 에서 실측 확인). 구버전 CLI 는 모르는 모델에 HTTP 400(`requires a newer version of Codex` 등)을 돌려주고,
   이 실패는 한도/로그인 신호가 아니라 임시 대체가 걸리지 않는다 → `npm install -g @openai/codex@latest`
