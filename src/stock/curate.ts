@@ -1,5 +1,6 @@
 import { log } from "../util/log.ts";
 import { runStockAgent, extractJson as extractAgentJson } from "./agent.ts";
+import { FALLBACK_AGENT_MODEL, getAgentModel } from "../util/model-store.ts";
 import { localDate } from "../util/date.ts";
 import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
 import { formatPrice } from "../../shared/stock.ts";
@@ -300,23 +301,67 @@ function importantMark(item: string): string {
   return IMPORTANT_8K_ITEMS.has(item) ? "★" : "";
 }
 
-/** 한국장(개장 전 프리뷰) 조사 지침. */
+/** 한국장 브리핑이 도는 시점 — 그날 정규장(09:00~15:30) 기준. 거래일이 오늘이 아니면 개장 전이다. */
+export type KrPhase = "before" | "open" | "after";
+
+export function krPhase(now: string, sessionDate: string | null): KrPhase {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/.exec(now);
+  if (!m || m[1] !== sessionDate) return "before";
+  const minute = Number(m[2]) * 60 + Number(m[3]);
+  return minute < 9 * 60 ? "before" : minute < 15 * 60 + 30 ? "open" : "after";
+}
+
+/**
+ * 한국장 브리핑의 첫머리와 시점에 걸린 조사 주제 2개.
+ *
+ * 한국장 슬롯이 08:00 하나일 때 쓴 '개장 전 프리뷰' 문안이 17:00 슬롯에도 그대로 나가, "지금 시각은 17:00"과 "오늘 한국장을 앞두고"가
+ * 서로 어긋났다. gpt-6.2-sol 로 바꾼 뒤 17:00 한국장 5회 중 2회(2026-12-16·12-18)가 검색 없이 뉴스·관심 0건으로 끝났다.
+ * ⚠️ before 문구는 08:00 브리핑 그대로다 — 바꾸면 아침 브리핑이 함께 달라진다.
+ */
+function krOpening(input: StockPromptInput): { intro: string; market: string; us: string } {
+  const day = input.sessionDate ?? "(거래일 미상)";
+  switch (krPhase(input.now, input.sessionDate)) {
+    case "after":
+      return {
+        intro: `이 브리핑은 **한국장 마감 후 정리**다. 오늘 ${day} 정규장은 15:30 에 이미 끝났고 [확정 시세]는 마감 뒤에 조회한 값이다.
+오늘 장에서 있었던 일과 다음 거래일을 앞두고
+알아야 할 사실을 정리한다.`,
+        market: "코스피·코스닥 오늘 시황과 마감 배경",
+        us: "**전일 미국장 결과가 오늘 한국장에 미친 영향**",
+      };
+    case "open":
+      return {
+        intro: `이 브리핑은 **한국장 장중 점검**이다. 오늘 ${day} 정규장(09:00~15:30)이 열려 있고 [확정 시세]는 아직 종가가 아니다.
+지금까지 나온 것 가운데
+알아야 할 사실을 정리한다.`,
+        market: "코스피·코스닥 장중 시황과 전일 마감 배경",
+        us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
+      };
+    default:
+      return {
+        intro: `이 브리핑은 **한국장 개장 전(09:00 개장) 프리뷰**다. 오늘 ${day} 한국장을 앞두고
+알아야 할 사실을 정리한다.`,
+        market: "코스피·코스닥 시황과 전일 마감 배경",
+        us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
+      };
+  }
+}
+
+/** 한국장 조사 지침. */
 function krSection(input: StockPromptInput): string {
-  return `이 브리핑은 **한국장 개장 전(09:00 개장) 프리뷰**다. 오늘 ${
-    input.sessionDate ?? "(거래일 미상)"
-  } 한국장을 앞두고
-알아야 할 사실을 정리한다.
+  const opening = krOpening(input);
+  return `${opening.intro}
 
 ⛔ **도구는 반드시 한 번에 하나씩만 호출하라. 여러 WebSearch 를 한 턴에 병렬로 날리지 마라.**
 (병렬 호출 시 tool_use id 가 중복돼 API 가 400 을 뱉고 브리핑 전체가 실패한다 — 실측된 실패다.)
 검색 → 결과 확인 → 다음 검색 순서로 진행하라.
 
 조사 주제(주제별로 하나씩 순차 WebSearch — 한 주제가 결과를 독식하면 안 된다):
-1. 코스피·코스닥 시황과 전일 마감 배경
+1. ${opening.market}
 2. 아래 등록 종목 각각의 관련 뉴스·공시
 3. 한국 경제 지표(환율·금리), 한국은행 정책·발언
 4. 원달러 환율 동향
-5. **전일 미국장 결과가 오늘 한국장에 미치는 영향**
+5. ${opening.us}
 6. 글로벌 무역·관세 이슈
 7. AI·반도체 업황
 8. 유가·금·달러 등 원자재/통화
@@ -437,7 +482,7 @@ function usSection(input: StockPromptInput): string {
  */
 export function buildPrompt(input: StockPromptInput): string {
   const marketName = input.market === "kr" ? "한국장(KRX)" : "미국장(뉴욕)";
-  // 한국장은 슬롯이 하나이고 krSection 이 이미 '개장 전 프리뷰' 전용 문안이라 역할 분기가 없다.
+  // 한국장은 역할(결산·프리뷰)로 나누지 않고 실행 시각으로 문안을 고른다(krOpening).
   // 미국장만 3분기 — 'both' 는 기존 usSection 을 그대로 재사용해 현행 동작을 보존한다.
   const section =
     input.market === "kr"
@@ -945,6 +990,37 @@ export interface CurateStockInput extends StockPromptInput {
   slot?: string;
 }
 
+/** 뉴스 0건으로 끝난 시도 뒤에 같은 조사를 다시 시킬 때 프롬프트 끝에 붙인다. */
+const EMPTY_NEWS_RETRY = `
+
+⛔ 직전 시도는 웹 검색 없이 뉴스 0건으로 끝나 **실패로 처리됐다.** 이번에는 답을 쓰기 전에 반드시 WebSearch 부터 호출하고,
+위 조사 주제를 차례로 검색해 실제로 확인한 기사를 news[] 에 담아라. 확인한 것이 정말 없을 때만 비운다.`;
+
+/**
+ * 브리핑 조사 1건. **뉴스 0건은 성공이 아니라 조사를 건너뛴 것으로 본다** — 같은 모델로 한 번 더, 그래도 비면 Opus 로 한 번 더 조사한다.
+ *
+ * 근거: 남아 있는 로그의 브리핑 473회 가운데 뉴스 0건은 검색을 하지 않은 2026-12-16·12-18 17:00 한국장 2회뿐이고 나머지는 모두 5건 이상이다.
+ * 휴장일은 여기까지 오지 않는다(refreshStock 이 모델을 부르기 전에 휴장 스냅샷으로 끝낸다).
+ * 끝까지 비면 throw → 빈 스냅샷(source="empty") → 발송하지 않고 슬롯을 열어 둬 30분 catch-up 이 다시 시도한다.
+ */
+async function researchBriefing(input: StockPromptInput, label: string): Promise<CuratedNarratives> {
+  const prompt = buildPrompt(input);
+  const attempts: { prompt: string; model?: string }[] = [{ prompt }, { prompt: prompt + EMPTY_NEWS_RETRY }];
+  if (getAgentModel() !== FALLBACK_AGENT_MODEL) attempts.push({ prompt: prompt + EMPTY_NEWS_RETRY, model: FALLBACK_AGENT_MODEL });
+  for (const [i, a] of attempts.entries()) {
+    const finalText = await runStockAgent({ mode: "briefing", label, ...a });
+    if (!finalText) throw new Error("결과가 비어 있습니다.");
+    const n = normalizeCurated(extractJson(finalText), input.market, input.role);
+    if (n.news.length) return n;
+    const next = attempts[i + 1];
+    log.warn(
+      `증시 큐레이션 [${label}] 뉴스 0건(${i + 1}/${attempts.length}번째 시도) — 조사를 건너뛴 것으로 보고 ` +
+        (next ? `${next.model ?? "같은 모델"}(으)로 다시 조사` : "실패로 처리")
+    );
+  }
+  throw new Error(`${attempts.length}번 조사했지만 뉴스가 0건입니다.`);
+}
+
 /**
  * 증시 브리핑을 Claude Agent SDK(WebSearch/WebFetch)로 조사·서술한다.
  * **숫자는 전부 input 의 확정 시세에서 나온다** — LLM 이 되돌린 숫자 필드는 읽지 않는다.
@@ -963,22 +1039,7 @@ export async function curateStock(input: CurateStockInput): Promise<StockSnapsho
   try {
     // 도구·시스템 프롬프트·모델·타임아웃은 전부 증시 전용 에이전트가 소유한다(agent.ts).
     // 여기서는 **무엇을 조사할지**(프롬프트)만 정한다.
-    const finalText = await runStockAgent({
-      mode: "briefing",
-      prompt: buildPrompt({ ...input, now: input.now || nowLabel() }),
-      label: marketName,
-    });
-    if (!finalText) {
-      return emptySnapshot(
-        input.market,
-        input.today,
-        "증시 큐레이션 결과가 비어 있습니다.",
-        input.sessionDate,
-        meta
-      );
-    }
-
-    const n = normalizeCurated(extractJson(finalText), input.market, input.role);
+    const n = await researchBriefing({ ...input, now: input.now || nowLabel() }, marketName);
     const snapshot = toSnapshot(
       input,
       n,

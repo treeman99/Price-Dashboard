@@ -125,6 +125,8 @@ export interface RunStockAgentOptions {
   prompt: string;
   /** 로그 라벨의 꼬리표. 예: "미국장·마감결산", "08:00". */
   label: string;
+  /** 이번 한 번만 쓸 모델(뉴스 0건으로 끝난 브리핑의 마지막 재조사 — curate.ts researchBriefing). 없으면 공용 모델. */
+  model?: string;
 }
 
 /**
@@ -141,7 +143,7 @@ export async function runStockAgent(opts: RunStockAgentOptions): Promise<string>
       ...(tools.length ? { allowedTools: tools } : {}),
       permissionMode: "bypassPermissions",
       settingSources: [],
-      model: getAgentModel(), // 공용 모델 — 분리 대상이 아니다(파일 상단 주석 참고)
+      model: opts.model ?? getAgentModel(), // 공용 모델 — 분리 대상이 아니다(파일 상단 주석 참고)
       maxTurns: maxTurnsFor(mode),
       systemPrompt: `${STOCK_AGENT_IDENTITY} ${MODE_IDENTITY[mode]}`,
     },
