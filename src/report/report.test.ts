@@ -355,8 +355,8 @@ test("세 모델 모두 성공: 같은 사건은 하나로(세 모델 표기), �
   assert.equal(r.counts.afterMerge, 3);
   const md = fs.readFileSync(r.reportPath, "utf8");
   assert.match(md, /3개 모델 모두 독립 취합 성공/);
-  assert.match(md, /찾은 모델: Opus 5\.5, Gemini 4 Neon, GPT-6\.2 Sol/);
-  assert.match(md, /양자 신기록\(단독\)[\s\S]*찾은 모델: Gemini 4 Neon/);
+  assert.match(md, /찾은 모델: Opus 5\.5, Gemini Helium, GPT-6\.2 Sol/);
+  assert.match(md, /양자 신기록\(단독\)[\s\S]*찾은 모델: Gemini Helium/);
   assert.match(md, /근거 차이: 모델별 날짜 표기가 다름/);
   assert.match(md, /편집 모델: Claude Opus 5\.5 \(`claude-opus-5-5`\)/);
   assert.match(md, /추천 채널 신규 업로드/);
@@ -381,11 +381,11 @@ test("세 모델 모두 성공: 같은 사건은 하나로(세 모델 표기), �
   assert.equal(rj.ok, true);
   assert.equal(rj.successCount, 3);
   assert.deepEqual(rj.highlights, ["앤트로픽이 새 모델을 공개했다.", "양자 오류정정 신기록이 나왔다."]);
-  assert.equal(rj.models.find((m: { key: string }) => m.key === "gemini").model, "gemini-4-neon-high");
+  assert.equal(rj.models.find((m: { key: string }) => m.key === "gemini").model, "gemini-helium-high");
   assert.equal(rj.news[0].items.length, 2);
   assert.equal(rj.news[0].items[0].title, "앤트로픽 새 모델", "대표는 원출처(Opus 원본)");
   assert.equal(rj.news[0].items[0].key, "https://anthropic.com/news/x", "항목 키 = 정규화 URL");
-  assert.deepEqual(rj.news[0].items[0].foundBy, ["Opus 5.5", "Gemini 4 Neon", "GPT-6.2 Sol"]);
+  assert.deepEqual(rj.news[0].items[0].foundBy, ["Opus 5.5", "Gemini Helium", "GPT-6.2 Sol"]);
   assert.equal(rj.youtube[0].items.length, 1);
   assert.equal(rj.youtube[0].items[0].key, "yt:abcdefghijk");
   assert.equal(rj.youtube[0].items[0].videoId, "abcdefghijk");
@@ -418,7 +418,7 @@ test("한도 외 오류: 재시도 없이 '오류로 건너뜀(조치 필요)'�
   assert.equal(r.models.find((m) => m.spec.key === "gemini")!.outcome, "skipped-error");
   const md = fs.readFileSync(r.reportPath, "utf8");
   assert.match(md, /오류로 건너뜀\(조치 필요\)/);
-  assert.match(md, /\*\*조치 필요\*\*: Gemini 4 Neon — .*no longer supported/);
+  assert.match(md, /\*\*조치 필요\*\*: Gemini Helium — .*no longer supported/);
   assert.equal(r.ok, true);
 });
 
@@ -441,7 +441,7 @@ test("응답 JSON 파싱 실패(복구·재요청 후에도): 오류로 건너�
   assert.equal(fs.readFileSync(path.join(dir, "news-reask-response.txt"), "utf8"), "재요청 응답 {");
   // 다른 모델에는 원문 파일이 생기지 않는다.
   assert.equal(fs.existsSync(path.join(out, "runs", `t${runSeq}`, "models", "claude", "news-response.txt")), false);
-  assert.match(fs.readFileSync(r.reportPath, "utf8"), /\*\*조치 필요\*\*: Gemini 4 Neon — 뉴스: 응답 JSON 파싱 실패/);
+  assert.match(fs.readFileSync(r.reportPath, "utf8"), /\*\*조치 필요\*\*: Gemini Helium — 뉴스: 응답 JSON 파싱 실패/);
 });
 
 test("편집기 응답도 같은 관대 파서: 빠진 닫는 괄호를 보충해 읽는다", async () => {

@@ -470,6 +470,7 @@ export const CHANNEL_DISCOVERY_TIMEOUT_MS = 240_000;
  * Gemini(agy) 경로의 채널 발굴 예산(ms). Gemini 4 Neon XHigh 는 추론 시간이 길어 도구 없는 1턴에서도
  * 240초를 넘겼다(2026-11-22 실측, 보고서 미리보기 20261122T122053Z-7deb — 발굴 실패로 추천 채널만 사용).
  * 탭 예산(기본 20분) 안에서 발굴만 8분까지 허용한다. 다른 모델 경로는 위 240초 그대로다.
+ * Gemini Helium(high)은 53초에 끝났지만(2026-12-20, 1회) 상한일 뿐이라 줄이지 않는다.
  */
 export const GEMINI_CHANNEL_DISCOVERY_TIMEOUT_MS = 480_000;
 

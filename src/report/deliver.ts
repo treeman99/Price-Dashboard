@@ -31,6 +31,7 @@ import {
   type TagTone,
 } from "../notify/email-kit.ts";
 import {
+  compactModelLabel,
   DAILY_REPORT_OUTCOME_LABEL,
   type DailyReportChannelState,
   type DailyReportEntry,
@@ -311,7 +312,7 @@ export function buildReportSmsText(r: DailyReportJson, dashboardUrl = reportDash
   else if (r.highlights.length) for (const h of r.highlights.slice(0, 4)) lines.push(`• ${h.slice(0, 120)}`);
   else lines.push("직전 보고 이후 새 항목이 없습니다.");
   const icon: Record<DailyReportModelOutcome, string> = { success: "✓", "skipped-limit": "한도", "skipped-error": "오류" };
-  lines.push(`모델: ${r.models.map((m) => `${m.label.replace(/^Claude |^Gemini 4 /, "")} ${icon[m.outcome]}`).join(" · ")}`);
+  lines.push(`모델: ${r.models.map((m) => `${compactModelLabel(m.label)} ${icon[m.outcome]}`).join(" · ")}`);
   lines.push(dashboardUrl);
   return lines.join("\n");
 }
