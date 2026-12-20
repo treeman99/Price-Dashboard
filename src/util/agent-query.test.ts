@@ -14,7 +14,7 @@ import {
   CodexUnavailableError,
   UsageLimitError,
 } from "./codex-query.ts";
-import { FALLBACK_AGENT_MODEL } from "./model-store.ts";
+import { ClaudeUnavailableError } from "./claude-errors.ts";
 
 test("isFailureSignal — '성공을 가장한 실패 통보'를 잡아낸다", () => {
   // SDK 가 subtype:"success" 의 본문으로 돌려주는 실패들. 그냥 통과시키면 호출부에서
@@ -64,9 +64,12 @@ test("preview — 개행을 접고 길이를 제한한다", () => {
  * 이 구역이 비어 있던 동안 폴백은 **구조적으로 단 한 번도 실행되지 않았다**
  * (2026-08-02 사고, 런타임 증거: data/model.json 의 fallback=null, 진입 이력 0회).
  * 정상 운영 중에는 절대 안 도는 코드라 "죽었는지" 알 방법이 테스트밖에 없다.
+ *
+ * 방향은 둘이다: GPT 를 골랐을 때 → Opus(아래), Opus 를 골랐을 때 → GPT(그다음 구역, 2026-12-20).
  * ------------------------------------------------------------------------- */
 
-const CODEX_MODEL = "gpt-6.2-sol"; // 공용 기본 모델(2026-12-13 부터 6.2 Sol)
+const CODEX_MODEL = "gpt-6.2-sol";
+const OPUS_MODEL = "claude-opus-5-5"; // 공용 기본 모델(2026-12-20 부터)
 const codexOptions = { model: CODEX_MODEL } as Omit<Options, "abortController">;
 
 interface FakeCall {
@@ -84,6 +87,7 @@ function withFakeDeps(spec: {
   claudeCalls: FakeCall[];
   recorded: { from: string; reason: string }[];
   cleared: number;
+  clearedModels: string[];
   restore: () => void;
 } {
   const state = {
@@ -91,6 +95,7 @@ function withFakeDeps(spec: {
     claudeCalls: [] as FakeCall[],
     recorded: [] as { from: string; reason: string }[],
     cleared: 0,
+    clearedModels: [] as string[],
     restore: () => {},
   };
   state.restore = __setAgentQueryDepsForTest({
@@ -107,8 +112,9 @@ function withFakeDeps(spec: {
       state.recorded.push({ from, reason });
       return state.recorded.length === 1;
     },
-    clearFallback: () => {
+    clearFallback: (model) => {
       state.cleared += 1;
+      state.clearedModels.push(model);
       return true;
     },
   });
@@ -127,7 +133,7 @@ test("Codex 타임아웃이면 폴백 모델로 **실제로** 재시도한다", 
     const out = await runAgentQueryText("프롬프트", codexOptions, 3_600_000, "뉴스");
     assert.equal(out, '{"fallback":true}');
     assert.equal(fake.claudeCalls.length, 1, "폴백이 실제로 호출되어야 한다");
-    assert.equal(fake.claudeCalls[0].model, FALLBACK_AGENT_MODEL);
+    assert.equal(fake.claudeCalls[0].model, OPUS_MODEL);
     assert.match(fake.claudeCalls[0].label, /임시 대체/);
     // 사유가 그대로 기록돼야 화면에서 "왜 Opus 로 돌았는지"를 설명할 수 있다.
     assert.equal(fake.recorded.length, 1);
@@ -195,7 +201,7 @@ test("Codex 로그인 초기화·한도 소진도 폴백으로 살린다(기존 
       const out = await runAgentQueryText("프롬프트", codexOptions, 600_000, "유튜브");
       assert.equal(out, '{"fallback":true}');
       assert.equal(fake.claudeCalls.length, 1);
-      assert.equal(fake.claudeCalls[0].model, FALLBACK_AGENT_MODEL);
+      assert.equal(fake.claudeCalls[0].model, OPUS_MODEL);
     } finally {
       fake.restore();
     }
@@ -215,7 +221,7 @@ test("★ Codex 백엔드 연결 실패(04:00 증시 펄스)는 Opus 로 살린�
     const out = await runAgentQueryText("프롬프트", codexOptions, 600_000, "증시 에이전트[pulse](04:00)");
     assert.equal(out, '{"fallback":true}');
     assert.equal(fake.claudeCalls.length, 1);
-    assert.equal(fake.claudeCalls[0].model, FALLBACK_AGENT_MODEL);
+    assert.equal(fake.claudeCalls[0].model, OPUS_MODEL);
     assert.equal(fake.recorded.length, 1);
     assert.match(fake.recorded[0].reason, /workspace routing discovery failed/);
   } finally {
@@ -310,18 +316,228 @@ test("대체 실행마저 실패하면 그대로 실패로 올린다", async () 
   }
 });
 
-test("Claude 모델을 고르면 Codex 경로를 아예 타지 않는다", async () => {
+test("Opus 가 정상이면 Codex 경로를 아예 타지 않고, 대체 상태를 푼다", async () => {
   const fake = withFakeDeps({});
   try {
     const out = await runAgentQueryText(
       "프롬프트",
-      { model: FALLBACK_AGENT_MODEL } as Omit<Options, "abortController">,
+      { model: OPUS_MODEL } as Omit<Options, "abortController">,
       600_000,
       "로또"
     );
     assert.equal(out, '{"fallback":true}');
     assert.equal(fake.codexCalls.length, 0);
     assert.equal(fake.claudeCalls[0].timeoutMs, 600_000, "직접 선택한 경로는 원 예산 그대로");
+    assert.deepEqual(fake.clearedModels, [OPUS_MODEL]);
+    assert.equal(fake.recorded.length, 0);
+  } finally {
+    fake.restore();
+  }
+});
+
+/* ------------------------------------------------------------------------- *
+ * Opus → GPT 대체 (2026-12-20, 공용 기본 모델이 Opus 로 바뀜)
+ *
+ * 한도 소진과 로그인 풀림만 대체한다. 진입점은 SDK 스트림이 준 실패를 ClaudeUnavailableError 로 올리는 곳이라,
+ * runClaude 를 통째로 갈지 않고 sdkQuery 를 갈아 실제 해석 경로를 태운다.
+ * ------------------------------------------------------------------------- */
+
+/** 가짜 SDK 스트림 하나로 Opus 를 돌리고, GPT·상태 저장은 가짜로 잡는다. */
+function withClaudeStream(stream: () => AsyncIterable<SDKMessage>, codex?: () => Promise<string>) {
+  const calls = { codex: [] as FakeCall[], recorded: [] as { from: string; reason: string }[], cleared: [] as string[] };
+  const restore = __setAgentQueryDepsForTest({
+    sdkQuery: stream,
+    runCodex: async (_prompt, options, timeoutMs, label) => {
+      calls.codex.push({ model: options.model, timeoutMs, label });
+      return codex ? codex() : '{"gpt":true}';
+    },
+    recordFallback: (from, reason) => calls.recorded.push({ from, reason }) === 1,
+    clearFallback: (model) => {
+      calls.cleared.push(model);
+      return false;
+    },
+  });
+  return { calls, restore };
+}
+
+/** SDK 가 오류 응답에 붙이는 종류(SDKAssistantMessageError)가 실린 assistant 메시지. */
+function assistantMsg(error?: string): SDKMessage {
+  return { type: "assistant", message: { content: [] }, ...(error ? { error } : {}) } as unknown as SDKMessage;
+}
+
+test("★ Opus 한도 소진·로그인 풀림이면 그 실행만 gpt-6.2-sol 로 살린다", async () => {
+  for (const notice of [
+    "You've hit your limit · resets 9am (Asia/Seoul)", // 운영 로그 실측
+    "You've hit your session limit · resets 1pm (Asia/Seoul)", // 운영 로그 실측
+    "You've hit your Opus limit · resets 3pm",
+    "Not logged in · Please run /login",
+    "Invalid API key · Please run /login", // 운영 로그 실측
+    "Failed to authenticate: OAuth session expired and could not be refreshed", // 운영 로그 실측
+  ]) {
+    // CLI 는 같은 통보를 is_error 결과로도, 평범한 성공 결과의 본문으로도 준다. 둘 다 대체돼야 한다.
+    for (const isError of [true, false]) {
+      const { calls, restore } = withClaudeStream(fakeSdkStream([resultMsg(notice, isError)]));
+      try {
+        const out = await runAgentQueryText("프롬프트", claudeOptions, 900_000, "증시");
+        assert.equal(out, '{"gpt":true}', notice);
+        assert.deepEqual(calls.codex, [
+          { model: CODEX_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS, label: "증시(임시 대체)" },
+        ]);
+        assert.equal(calls.recorded.length, 1);
+        assert.equal(calls.recorded[0].from, OPUS_MODEL);
+        assert.ok(calls.recorded[0].reason.includes(notice), "화면 배지에 원문 사유가 남아야 한다");
+        assert.deepEqual(calls.cleared, [], "GPT 가 성공했다고 Opus 대체 상태를 풀면 안 된다");
+      } finally {
+        restore();
+      }
+    }
+  }
+});
+
+test("오류 문구를 몰라도 SDK 가 준 오류 종류로 한도·로그인을 알아본다", async () => {
+  for (const code of ["rate_limit", "billing_error", "authentication_failed", "oauth_org_not_allowed"]) {
+    // 문구 있는 오류 결과 / 결과 없이 프로세스가 죽은 경우.
+    for (const stream of [
+      fakeSdkStream([assistantMsg(code), resultMsg("Some brand-new wording", true)]),
+      fakeSdkStream([assistantMsg(code)], new Error("Claude Code process exited with code 1")),
+    ]) {
+      const { calls, restore } = withClaudeStream(stream);
+      try {
+        assert.equal(await runAgentQueryText("프롬프트", claudeOptions, 600_000, "펄스"), '{"gpt":true}', code);
+        assert.equal(calls.codex.length, 1);
+      } finally {
+        restore();
+      }
+    }
+  }
+});
+
+test("결과 본문 없이 끝난 실행도 errors[]·예외 문구가 한도·로그인이면 대체한다", async () => {
+  const notice = "Not logged in · Please run /login";
+  const failed = { type: "result", subtype: "error_during_execution", is_error: true, errors: [notice] } as unknown as SDKMessage;
+  for (const stream of [
+    fakeSdkStream([failed]),
+    fakeSdkStream([], new Error(`Claude Code returned an error result: ${notice}`)),
+  ]) {
+    const { calls, restore } = withClaudeStream(stream);
+    try {
+      assert.equal(await runAgentQueryText("프롬프트", claudeOptions, 600_000, "행사"), '{"gpt":true}');
+      assert.equal(calls.codex.length, 1);
+      assert.ok(calls.recorded[0].reason.includes(notice), "화면 배지에 원문 사유가 남아야 한다");
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("한도·로그인이 아닌 Opus 실패는 GPT 로 넘기지 않는다", async () => {
+  const maxTurns = { type: "result", subtype: "error_max_turns", is_error: true } as unknown as SDKMessage;
+  const cases: [string, () => AsyncIterable<SDKMessage>, RegExp][] = [
+    ["서버 과부하", fakeSdkStream([assistantMsg("overloaded"), resultMsg('API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}', true)]), /529/],
+    ["서버 오류", fakeSdkStream([assistantMsg("server_error"), resultMsg("API Error: 500 Internal server error", true)]), /500/],
+    ["턴 소진", fakeSdkStream([assistantMsg(), maxTurns]), /error_max_turns/],
+    ["프로세스 종료", fakeSdkStream([], new Error("Claude Code process exited with code 1")), /code 1/],
+    // 중간에 한 번 걸렸다가 풀린 429 는 최종 실패의 원인이 아니다.
+    ["풀린 429 뒤 다른 실패", fakeSdkStream([assistantMsg("rate_limit"), assistantMsg(), maxTurns]), /error_max_turns/],
+  ];
+  for (const [name, stream, message] of cases) {
+    const { calls, restore } = withClaudeStream(stream);
+    try {
+      await assert.rejects(() => runAgentQueryText("프롬프트", claudeOptions, 600_000, "행사"), message, name);
+      assert.equal(calls.codex.length, 0, name);
+      assert.equal(calls.recorded.length, 0, name);
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("Opus 시간 초과도 GPT 로 넘기지 않는다(한도·로그인만 대체)", async () => {
+  const { calls, restore } = withClaudeStream(() =>
+    (async function* () {
+      yield assistantMsg("rate_limit");
+      await new Promise((r) => setTimeout(r, 3_000));
+    })()
+  );
+  try {
+    await assert.rejects(() => runAgentQueryText("프롬프트", claudeOptions, 50, "행사"), /Agent 응답 시간 초과/);
+    assert.equal(calls.codex.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("★ 둘 다 막히면 서로 되부르지 않고 한 번씩만 부른 뒤 실패로 끝난다", async () => {
+  // Opus 선택: Opus 한도 → GPT 한도.
+  const opusFirst = withFakeDeps({
+    claude: async () => {
+      throw new ClaudeUnavailableError("Agent API 오류: You've hit your limit · resets 9am", "limit");
+    },
+    codex: async () => {
+      throw new UsageLimitError("Codex 정액제 한도 소진 통보");
+    },
+  });
+  try {
+    await assert.rejects(() => runAgentQueryText("프롬프트", claudeOptions, 600_000, "증시"), UsageLimitError);
+    assert.deepEqual(opusFirst.claudeCalls.map((c) => c.model), [OPUS_MODEL]);
+    assert.deepEqual(opusFirst.codexCalls.map((c) => c.model), [CODEX_MODEL]);
+    assert.deepEqual(opusFirst.recorded.map((r) => r.from), [OPUS_MODEL], "대체 모델의 실패는 기록하지 않는다");
+    assert.equal(opusFirst.cleared, 0);
+  } finally {
+    opusFirst.restore();
+  }
+
+  // GPT 선택: GPT 로그인 풀림 → Opus 로그인 풀림.
+  const gptFirst = withFakeDeps({
+    codex: async () => {
+      throw new CodexUnavailableError("Codex ChatGPT 정액제 로그인이 확인되지 않습니다");
+    },
+    claude: async () => {
+      throw new ClaudeUnavailableError("Agent API 오류: Not logged in · Please run /login", "auth");
+    },
+  });
+  try {
+    await assert.rejects(() => runAgentQueryText("프롬프트", codexOptions, 600_000, "증시"), ClaudeUnavailableError);
+    assert.equal(gptFirst.codexCalls.length, 1);
+    assert.equal(gptFirst.claudeCalls.length, 1);
+    assert.deepEqual(gptFirst.recorded.map((r) => r.from), [CODEX_MODEL]);
+    assert.equal(gptFirst.cleared, 0);
+  } finally {
+    gptFirst.restore();
+  }
+});
+
+test("고정 모델은 한도·로그인 문제여도 바꾸지 않는다(보고서 strictModel · 목록 밖 로또 모델)", async () => {
+  const limited = {
+    claude: async () => {
+      throw new ClaudeUnavailableError("Agent API 오류: You've hit your limit · resets 9am", "limit");
+    },
+  };
+  for (const [options, extra] of [
+    [claudeOptions, { strictModel: true }],
+    [{ model: "claude-fable-5-1" } as Omit<Options, "abortController">, {}],
+  ] as const) {
+    const fake = withFakeDeps(limited);
+    try {
+      await assert.rejects(
+        () => runAgentQueryText("프롬프트", options, 600_000, "고정", extra),
+        // 로또·보고서의 원인 분류가 읽는 문구(접두어 + 원문)가 그대로여야 한다.
+        /^ClaudeUnavailableError: Agent API 오류: You've hit your limit/
+      );
+      assert.equal(fake.codexCalls.length, 0);
+      assert.equal(fake.recorded.length, 0);
+    } finally {
+      fake.restore();
+    }
+  }
+});
+
+test("Codex 응답에 섞인 Claude 문구는 Claude 사용 불가로 보지 않는다", async () => {
+  // GPT 가 이런 본문을 주면 그냥 실패다. Claude 오류로 분류해 Opus 로 넘기면 원인이 뒤바뀐다.
+  const fake = withFakeDeps({ codex: async () => "Not logged in · Please run /login" });
+  try {
+    await assert.rejects(() => runAgentQueryText("프롬프트", codexOptions, 600_000, "증시"), /Agent API 오류/);
+    assert.equal(fake.claudeCalls.length, 0);
   } finally {
     fake.restore();
   }
@@ -338,7 +554,7 @@ test("Claude 모델을 고르면 Codex 경로를 아예 타지 않는다", async
  * ------------------------------------------------------------------------- */
 
 const AUTH_EXPIRED = "Failed to authenticate: OAuth session expired and could not be refreshed";
-const claudeOptions = { model: FALLBACK_AGENT_MODEL } as Omit<Options, "abortController">;
+const claudeOptions = { model: OPUS_MODEL } as Omit<Options, "abortController">;
 
 /** SDK 결과 메시지. 해석에 쓰는 필드만 채운다(나머지는 해석 규칙과 무관). */
 function resultMsg(result: string, isError: boolean): SDKMessage {
@@ -363,7 +579,7 @@ test("is_error:true 결과 + 스트림 종료 오류 → 오류 문구를 결과
   });
   try {
     await assert.rejects(
-      () => runAgentQueryText("프롬프트", claudeOptions, 600_000, "로또"),
+      () => runAgentQueryText("프롬프트", claudeOptions, 600_000, "로또", { strictModel: true }),
       (e: Error) => {
         // 호출부의 원인 분류(isLottoAuthFailure 등)가 읽는 형태: 접두어 + 원문.
         assert.match(e.message, /^Agent API 오류: Failed to authenticate: OAuth session expired/);

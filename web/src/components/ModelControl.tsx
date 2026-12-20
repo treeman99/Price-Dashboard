@@ -28,9 +28,9 @@ function shortTime(iso: string): string {
  * 팝업/전시·증시·스킬 랭킹 등 자동 수집·큐레이션에 공통 적용되며(뉴스·유튜브는 세 모델 통합 보고서가 고정 모델로 수집한다),
  * 변경은 다음 수집부터 반영된다(서버 재시작 불필요).
  *
- * 선택은 그대로 두고 **실행할 때만** 대체 모델로 도는 구간이 있으므로(Codex 로그인 초기화·
- * 한도 소진), 지금 무엇이 실제로 돌고 있고 왜 그런지를 화면에 남긴다 — 그러지 않으면
- * "고른 대로 도는 줄 알았는데?"가 된다.
+ * 선택은 그대로 두고 **실행할 때만** 대체 모델로 도는 구간이 있으므로(고른 모델의 한도 소진·
+ * 로그인 풀림), 지금 무엇이 실제로 돌고 있고 왜 그런지를 화면에 남긴다 — 그러지 않으면
+ * "고른 대로 도는 줄 알았는데?"가 된다. 대체 모델은 고른 모델에 따라 다르다(Opus ↔ Codex).
  */
 export function ModelControl() {
   const [settings, setSettings] = useState<AgentModelSettings | null>(null);
@@ -50,16 +50,15 @@ export function ModelControl() {
     load();
   }, [load]);
 
+  /** 모델 ID → 화면 이름. 목록에 없으면 ID 그대로. */
+  const labelOf = (id: string | null | undefined) =>
+    settings?.options.find((o) => o.id === id)?.label ?? id ?? "";
   const current = settings?.options.find((o) => o.id === settings.model);
   const label = current?.label ?? (loadErr ? "불러오기 실패" : "…");
   const fallback = settings?.fallback ?? null;
-  const fromLabel =
-    settings?.options.find((o) => o.id === fallback?.from)?.label ?? fallback?.from ?? "";
+  const fromLabel = labelOf(fallback?.from);
   /** 대체 중 실제로 실행되는 모델. 선택(model)은 그대로이므로 이걸 따로 보여줘야 한다. */
-  const fallbackLabel =
-    settings?.options.find((o) => o.id === settings.fallbackModel)?.label ??
-    settings?.fallbackModel ??
-    "";
+  const fallbackLabel = labelOf(settings?.fallbackModel);
 
   async function pick(id: string) {
     if (!settings || id === settings.model) {
@@ -121,7 +120,7 @@ export function ModelControl() {
             }
           >
             <p className="mt-1 text-[13px] text-muted-foreground">
-              선택은 {fromLabel} 그대로입니다. 수집을 실행할 때마다 {fromLabel}를 먼저 확인해,
+              선택은 {fromLabel} 그대로입니다. 수집을 실행할 때마다 {fromLabel}부터 확인해,
               다시 응답하는 순간 별도 조작 없이 되돌아갑니다.
             </p>
             {fallback.reason && (
@@ -178,7 +177,9 @@ export function ModelControl() {
                           <span className="font-semibold">{o.label}</span>
                           {selected && <span className="text-xs font-semibold text-foreground">현재</span>}
                           {o.id === settings.primary && (
-                            <StatusTag tone="neutral">기본 · 사용 불가 시 {fallbackLabel} 임시 대체</StatusTag>
+                            <StatusTag tone="neutral">
+                              기본 · 사용 불가 시 {labelOf(o.fallbackModel)} 임시 대체
+                            </StatusTag>
                           )}
                           <span className="font-mono text-[11px] text-muted-foreground">{o.id}</span>
                         </span>

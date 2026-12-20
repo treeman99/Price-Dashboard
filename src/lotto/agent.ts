@@ -363,7 +363,8 @@ export async function runLottoEvolveAgent(
       systemPrompt: LOTTO_AGENT_IDENTITY,
     },
     TIMEOUT_MS,
-    `로또 진화 에이전트(v${ctx.current.version}→v${ctx.current.version + 1})`
+    `로또 진화 에이전트(v${ctx.current.version}→v${ctx.current.version + 1})`,
+    { strictModel: true } // 통제 변인 — 한도·로그인 문제여도 다른 모델로 바꾸지 않고 4시간 뒤로 미룬다
   );
 
   // ⚠️ **파싱보다 먼저** 한도 통보인지 본다. 한도 메시지는 JSON 이 아니므로 그냥 파싱하면

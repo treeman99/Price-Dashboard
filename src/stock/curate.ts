@@ -1,6 +1,6 @@
 import { log } from "../util/log.ts";
 import { runStockAgent, extractJson as extractAgentJson } from "./agent.ts";
-import { FALLBACK_AGENT_MODEL, getAgentModel } from "../util/model-store.ts";
+import { fallbackModelFor, getAgentModel } from "../util/model-store.ts";
 import { localDate } from "../util/date.ts";
 import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
 import { formatPrice } from "../../shared/stock.ts";
@@ -999,7 +999,8 @@ const EMPTY_NEWS_RETRY = `
 위 조사 주제를 차례로 검색해 실제로 확인한 기사를 news[] 에 담아라. 확인한 것이 정말 없을 때만 비운다.`;
 
 /**
- * 브리핑 조사 1건. **뉴스 0건은 성공이 아니라 조사를 건너뛴 것으로 본다** — 같은 모델로 한 번 더, 그래도 비면 Opus 로 한 번 더 조사한다.
+ * 브리핑 조사 1건. **뉴스 0건은 성공이 아니라 조사를 건너뛴 것으로 본다** — 같은 모델로 한 번 더, 그래도 비면 다른 제공자의 모델
+ * (Opus 가 기본이면 GPT, GPT 를 골랐으면 Opus)로 한 번 더 조사한다.
  *
  * 근거: 남아 있는 로그의 브리핑 473회 가운데 뉴스 0건은 검색을 하지 않은 2026-12-16·12-18 17:00 한국장 2회뿐이고 나머지는 모두 5건 이상이다.
  * 왜 건너뛰었는지는 재현하지 못했다(같은 조건 22회 모두 검색함) — 그래서 원인이 아니라 결과를 보고 다시 시킨다.
@@ -1009,7 +1010,8 @@ const EMPTY_NEWS_RETRY = `
 async function researchBriefing(input: StockPromptInput, label: string): Promise<CuratedNarratives> {
   const prompt = buildPrompt(input);
   const attempts: { prompt: string; model?: string }[] = [{ prompt }, { prompt: prompt + EMPTY_NEWS_RETRY }];
-  if (getAgentModel() !== FALLBACK_AGENT_MODEL) attempts.push({ prompt: prompt + EMPTY_NEWS_RETRY, model: FALLBACK_AGENT_MODEL });
+  const other = fallbackModelFor(getAgentModel());
+  if (other) attempts.push({ prompt: prompt + EMPTY_NEWS_RETRY, model: other });
   for (const [i, a] of attempts.entries()) {
     const finalText = await runStockAgent({ mode: "briefing", label, ...a });
     if (!finalText) throw new Error("결과가 비어 있습니다.");

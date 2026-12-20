@@ -130,7 +130,8 @@ curl -s -X PUT localhost:7777/api/schedule -H 'content-type: application/json' \
 - (선택) Anthropic Console API 키 — Opus 5.5 큐레이션용
 - `@anthropic-ai/claude-agent-sdk` **0.3.346 고정** — package.json 에 범위(`^`) 없이 적어 비교 실험을 마친 버전만 설치한다
   (2026-12-20). `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다(0.1.x 는 HTTP 400 `claude_code_version_too_old`)
-- Codex CLI **0.172.0 이상** + ChatGPT 로그인 — **기본 모델(Codex 6.2 Sol, `gpt-6.2-sol`)** 이 정액제 크레딧을 쓴다
+- Claude 로그인(`claude` 실행 후 `/login`) — **기본 모델(Opus 5.5, `claude-opus-5-5`)** 이 Claude 구독 한도를 쓴다
+- Codex CLI **0.172.0 이상** + ChatGPT 로그인 — Opus를 못 쓸 때의 대체 모델과 통합 보고서의 GPT(`gpt-6.2-sol`)가 정액제 크레딧을 쓴다
   (0.172.0·0.177.4 에서 실측 확인). 구버전 CLI 는 모르는 모델에 HTTP 400(`requires a newer version of Codex` 등)을 돌려주고,
   이 실패는 한도/로그인 신호가 아니라 임시 대체가 걸리지 않는다 → `npm install -g @openai/codex@latest`
 - 별도 DB 설치 불필요 (Node 내장 SQLite 사용)
@@ -195,19 +196,23 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 > 나머지는 계속 `.env` 를 따른다 — '기본값으로 되돌리기'는 그 항목을 다시 `.env` 로 돌린다.
 > 비밀값·경로·포트는 `.env` 에서만 바꾼다.
 >
-> **AI 에이전트 선택**: 대시보드 상단에서 `Codex 6.2 Sol`(기본) · `Codex 6.1 Sol`(이전 세대, 되돌리기용) · `Opus 5.5` 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
+> **AI 에이전트 선택**: 대시보드 상단에서 `Opus 5.5`(기본) · `Codex 6.2 Sol` · `Codex 6.1 Sol`(이전 세대) 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
 > 뉴스·유튜브는 이 선택과 무관하게 세 모델 통합 보고서가 고정 모델로 수집한다).
 > Codex는 `codex login status`가 `Logged in using ChatGPT`일 때만 실행하며,
 > `OPENAI_API_KEY`/`CODEX_API_KEY`를 전달하거나 API 종량 과금으로 자동 전환하지 않는다.
 >
-> **실행마다 Codex 확인 → 임시 대체**: Codex를 고른 상태에서 **수집을 실행할 때마다 Codex를 먼저
-> 확인**한다. 로그인이 초기화됐거나(`codex login status`가 ChatGPT 로그인이 아님), CLI가 없거나,
-> 정액제 한도가 소진됐으면(`You've hit your usage limit`, `Quota exceeded`, `429` 등)
-> **그 실행만** 남은 시간 안에서 `Opus 5.5`로 즉시 재시도해 결과를 살린다.
+> **고른 모델 먼저 → 못 쓰면 그 실행만 임시 대체**: **수집을 실행할 때마다 고른 모델을 먼저 부르고**, 지금 쓸 수
+> 없으면 **그 실행만** 다른 회사 모델로 즉시 다시 돌려 결과를 살린다(대체 실행에는 20분을 새로 준다).
+>
+> | 고른 모델 | 대체 모델 | 대체하는 경우 |
+> |---|---|---|
+> | `Opus 5.5` | `Codex 6.2 Sol` | Claude 구독 한도 소진(`You've hit your limit` 등)·로그인 풀림(`Not logged in`, `Failed to authenticate` 등)만 |
+> | `Codex 6.2 Sol`·`6.1 Sol` | `Opus 5.5` | ChatGPT 로그인이 아님·CLI 없음·정액제 한도 소진·시간 초과·백엔드 연결 실패 |
+>
 > 대시보드에 저장된 **선택은 그대로 유지**되고, 대체 중이라는 사실만 모델 버튼에 배지로 남는다.
-> 복귀에 정해진 시각은 없다 — 다음 실행에서 Codex가 다시 응답하는 순간 배지가 풀리고 그대로
-> Codex로 돌아간다. 프롬프트 오류·네트워크 오류 같은 '진짜 실패'는 대체하지 않고 그대로 실패한다
-> (대체로 넘기면 Codex 경로의 버그가 Opus 실행에 묻힌다).
+> 복귀에 정해진 시각은 없다 — 다음 실행에서 고른 모델이 다시 응답하는 순간 배지가 풀린다. 둘 다 막혔으면 서로
+> 되부르지 않고 실패로 끝난다. 프롬프트 오류 같은 '진짜 실패'와 Claude의 시간 초과·서버 과부하(529)도 대체하지
+> 않는다(대체로 넘기면 고른 모델 쪽의 문제가 묻힌다). 로또와 통합 보고서는 지정한 모델만 쓰고 대체하지 않는다.
 >
 > **카카오 알림 안내**: 카카오 "나에게 보내기"(PlayMCP MemoChat)는 OAuth 인증이 필요한 MCP라,
 > 무인으로 도는 launchd 백그라운드 서비스에서는 직접 호출할 수 없다. 카카오 알림이 필요하면
@@ -284,7 +289,7 @@ npx tsx src/cli.ts config                        # 현재 설정·경고 확인
 | 증상 | 원인 / 해결 |
 |---|---|
 | 대시보드에 "프론트가 아직 빌드되지 않았습니다" | `npm run web:build` 실행 후 새로고침 |
-| 모델 버튼에 "→ Opus 5.5 임시 대체" 배지 | Codex를 지금 못 쓰는 상태(로그인 초기화 / 정액제 한도 소진). 배지 안에 사유·시작 시각이 있다. 선택은 Codex 그대로이고, 다음 수집에서 Codex가 응답하면 저절로 풀린다. 로그인이 원인이면 `codex login` 후 다음 수집을 기다리거나 "지금 갱신"을 누르면 된다 |
+| 모델 버튼에 "→ … 임시 대체" 배지 | 고른 모델을 지금 못 쓰는 상태(한도 소진 / 로그인 풀림). 배지 안에 사유·시작 시각이 있다. 선택은 그대로이고, 다음 수집에서 고른 모델이 응답하면 저절로 풀린다. 로그인이 원인이면 다시 로그인한 뒤(Opus는 터미널에서 `claude` → `/login`, Codex는 `codex login`) 다음 수집을 기다리거나 "지금 갱신"을 누르면 된다 |
 | Codex 수집이 로그인 오류로 실패 | `codex login` 실행 후 `codex login status`가 `Logged in using ChatGPT`인지 확인. API 키 로그인은 의도적으로 거부. 로그인이 풀린 동안에도 수집은 Opus 5.5로 대체 실행되므로 결과가 비지는 않는다 |
 | `ExperimentalWarning: SQLite ...` | Node 내장 SQLite 경고(무해). 서비스는 `NODE_NO_WARNINGS=1`로 숨김 |
 | 포트 충돌 | `.env`의 `PORT` 변경 후 재시작 |
