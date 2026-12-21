@@ -4,7 +4,6 @@
  * 지금은 Gemini(agy `--json-schema`) 경로에서만 쓴다(AgentQueryExtra.jsonSchema — 다른 경로는 무시).
  * 2026-11-25 Gemini 4 Neon 뉴스 응답의 `}` 누락처럼 형식 오류가 났던 곳이 Gemini 뿐이었고, 2026-12-07 검토에서
  * agy 1.5.25 + gemini-4-neon-high 의 스키마 출력이 엄격 JSON.parse 를 통과했다(verification/model-review-20261207 2-3절).
- * gemini-helium-high 도 agy 1.6.1 에서 발굴·뉴스·유튜브·편집 네 응답 모두 복구 없이 읽혔다(2026-12-20 미리보기).
  *
  * 규칙(실측으로 통과한 형태만 쓴다):
  * - object · array · string 과 "string|null"(`["string","null"]`)만 쓴다. enum·pattern·숫자 범위는 쓰지 않는다 —

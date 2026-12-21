@@ -179,7 +179,6 @@ export interface AntigravityQueryOptions {
  * agy 도구 호출 예산 상한. Claude 경로는 maxTurns 로 멈추지만 agy 헤드리스에는 턴 상한 옵션이 없다.
  * 2026-11-22 미리보기에서 Gemini 4 Argon 의 유튜브 큐레이션이 20분 동안 도구를 181회 부르다
  * --print-timeout 에 걸려 결과를 통째로 잃었다(같은 날 성공 실행은 수십 회). 예산을 프롬프트에 명시한다.
- * Gemini Helium 은 이 예산을 지켰다(2026-12-20 1회: 뉴스 52회, 유튜브 80회).
  */
 export const AGY_TOOL_BUDGET_MAX = 80;
 

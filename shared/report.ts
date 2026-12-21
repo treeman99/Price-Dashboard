@@ -12,7 +12,7 @@ export const DAILY_REPORT_OUTCOME_LABEL: Record<DailyReportModelOutcome, string>
   "skipped-error": "오류로 건너뜀(조치 필요)",
 };
 
-/** 칩·문자 요약에 쓰는 더 짧은 모델 이름("Gemini Helium" → "Helium"). 지난 보고서의 "Gemini 4 Neon" 도 "Neon" 으로 줄인다. */
+/** 칩·문자 요약에 쓰는 더 짧은 모델 이름("Gemini 4 Neon" → "Neon"). 2026-12-21 09:00 보고서의 "Gemini Helium" 도 "Helium" 으로 줄인다. */
 export function compactModelLabel(label: string): string {
   return label.replace(/^Claude |^Gemini (?:4 )?/, "");
 }

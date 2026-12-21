@@ -858,7 +858,7 @@ export const reportFixture: DailyReportJson = {
   models: [
     { key: "claude", label: "Claude Opus 5.5", model: "claude-opus-5-5", actualModels: ["claude-opus-5-5"], outcome: "success", reason: "", newsCount: 1, youtubeCount: 3, toolCalls: 40 },
     { key: "gpt", label: "GPT-6.1 Sol", model: "gpt-6.1-sol", actualModels: [], outcome: "skipped-limit", reason: "예시 한도 문구", newsCount: 0, youtubeCount: 0, toolCalls: 0 },
-    { key: "gemini", label: "Gemini Helium", model: "gemini-helium-high", actualModels: ["gemini-helium-high"], outcome: "success", reason: "", newsCount: 1, youtubeCount: 2, toolCalls: 80 },
+    { key: "gemini", label: "Gemini 4 Neon", model: "gemini-4-neon-xhigh", actualModels: ["gemini-4-neon-xhigh"], outcome: "success", reason: "", newsCount: 1, youtubeCount: 2, toolCalls: 80 },
   ],
   editor: { label: "Claude Opus 5.5", model: "claude-opus-5-5", ok: true, note: "" },
   highlights: ["(예시) 가상 회사가 새 모델을 공개했다."],
@@ -878,7 +878,7 @@ export const reportFixture: DailyReportJson = {
           source: "Example News",
           url: "https://example.com/news/1",
           date: TODAY,
-          foundBy: ["Opus 5.5", "Gemini Helium"],
+          foundBy: ["Opus 5.5", "Gemini 4 Neon"],
           secondary: [{ label: "Example Wire", link: "https://example.com/wire/1" }],
           conflict: "발표 날짜 표기 차이",
           update: false,

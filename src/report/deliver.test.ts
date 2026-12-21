@@ -94,7 +94,7 @@ export function sampleReport(over: Partial<DailyReportJson> = {}): DailyReportJs
     models: [
       { key: "claude", label: "Claude Opus 5.5", model: "claude-opus-5-5", actualModels: ["claude-opus-5-5"], outcome: "success", reason: "", newsCount: 10, youtubeCount: 8, toolCalls: 40 },
       { key: "gpt", label: "GPT-6.1 Sol", model: "gpt-6.1-sol", actualModels: [], outcome: "skipped-limit", reason: "You've hit your usage limit", newsCount: 0, youtubeCount: 0, toolCalls: 0 },
-      { key: "gemini", label: "Gemini Helium", model: "gemini-helium-high", actualModels: ["gemini-helium-high"], outcome: "success", reason: "", newsCount: 9, youtubeCount: 7, toolCalls: 80 },
+      { key: "gemini", label: "Gemini 4 Neon", model: "gemini-4-neon-xhigh", actualModels: ["gemini-4-neon-xhigh"], outcome: "success", reason: "", newsCount: 9, youtubeCount: 7, toolCalls: 80 },
     ],
     editor: { label: "Claude Opus 5.5", model: "claude-opus-5-5", ok: true, note: "" },
     highlights: ["앤트로픽이 새 모델을 공개했다.", "<script>요약</script>"],
@@ -119,7 +119,7 @@ export function sampleReport(over: Partial<DailyReportJson> = {}): DailyReportJs
             source: "Anthropic",
             url: "https://anthropic.com/news/x",
             date: "2026-11-23",
-            foundBy: ["Opus 5.5", "Gemini Helium"],
+            foundBy: ["Opus 5.5", "Gemini 4 Neon"],
             secondary: [{ label: "TechSite", link: "https://techsite.com/a" }],
             conflict: "날짜 표기 차이",
             update: false,
@@ -193,8 +193,8 @@ test("메일 본문: 핵심 요약·모델별 상태·항목(찾은 모델·보�
   assert.match(html, /앤트로픽이 새 모델을 공개했다/);
   assert.match(html, /모델별 상태/);
   assert.match(html, /한도로 건너뜀/);
-  assert.match(html, /gemini-helium-high/);
-  assert.match(html, /찾은 모델 Opus 5\.5, Gemini Helium/);
+  assert.match(html, /gemini-4-neon-xhigh/);
+  assert.match(html, /찾은 모델 Opus 5\.5, Gemini 4 Neon/);
   assert.match(html, /보조 출처/);
   assert.match(html, /근거 차이: 날짜 표기 차이/);
   assert.match(html, /추천 채널 신규 업로드/);
@@ -254,14 +254,14 @@ test("문자 본문: 핵심 요약 + 모델별 상태 + 대시보드 링크, 짧
   const t = deliver.buildReportSmsText(sampleReport(), "http://localhost:7777/#report");
   assert.match(t, /^🗞️ IT 보고서 .* — 뉴스 1·영상 0/);
   assert.match(t, /• 앤트로픽이 새 모델을 공개했다\./);
-  assert.match(t, /모델: Opus 5\.5 ✓ · GPT-6\.1 Sol 한도 · Helium ✓/);
+  assert.match(t, /모델: Opus 5\.5 ✓ · GPT-6\.1 Sol 한도 · Neon ✓/);
   assert.match(t, /http:\/\/localhost:7777\/#report$/);
   const fail = deliver.buildReportSmsText(sampleReport({ ok: false, successCount: 0, highlights: [] }), "x");
   assert.match(fail, /세 모델이 모두 건너뛰어/);
-  // 2026-12-20 이전 실행을 다시 보내면 그때 모델 이름 그대로 나간다.
+  // Helium 으로 나간 실행(2026-12-21 09:00)을 다시 보내면 그때 모델 이름 그대로 나간다.
   const past = sampleReport();
-  past.models[2] = { ...past.models[2], label: "Gemini 4 Neon", model: "gemini-4-neon-high" };
-  assert.match(deliver.buildReportSmsText(past, "x"), /· Neon ✓/);
+  past.models[2] = { ...past.models[2], label: "Gemini Helium", model: "gemini-helium-high" };
+  assert.match(deliver.buildReportSmsText(past, "x"), /· Helium ✓/);
 });
 
 test("문자를 먼저 보내고 메일을 보낸다 — 문자가 실패하면 같은 회차 메일 맨 위에 실패 사유와 재발송 방법을 싣는다", async () => {
