@@ -16,7 +16,7 @@ if [ -z "$NODE" ]; then
   exit 1
 fi
 if [ -z "$CODEX" ]; then
-  echo "⚠ codex CLI를 찾을 수 없습니다. Opus 5.5는 동작하지만 Codex 에이전트를 고를 수 없고, Opus를 못 쓸 때 대신 돌 모델도 없습니다."
+  echo "⚠ codex CLI를 찾을 수 없습니다. Opus는 동작하지만 Codex 에이전트를 고를 수 없고, Opus를 못 쓸 때 대신 돌 모델도 없습니다."
 else
   # gpt-6.2-sol(통합 보고서의 GPT, Opus 를 못 쓸 때의 대체 모델)은 최소 CLI 버전을 요구한다. 구버전은 모르는 모델에 HTTP 400
   # ("requires a newer version of Codex" 등)을 돌려주는데, 이건 한도/로그인 신호가 아니라서

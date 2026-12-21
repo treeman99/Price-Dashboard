@@ -22,7 +22,8 @@ const {
   saveAgentModel,
 } = await import("./model-store.ts");
 
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
+const OPUS_OLD = "claude-opus-5-5"; // 되돌리기용 이전 세대
 const GPT = "gpt-6.2-sol";
 const GPT_OLD = "gpt-6.1-sol";
 
@@ -38,22 +39,24 @@ const readRaw = () => JSON.parse(fs.readFileSync(storePath, "utf8"));
 
 /* ---------------------------------- 기본값 ---------------------------------- */
 
-test("기본 모델은 목록 첫 항목(Opus 5.5)", () => {
+test("기본 모델은 목록 첫 항목(Opus 5.6)", () => {
   // 2026-12-20 사용자 결정: "기본을 gpt로 하고 있던걸 opus로 기본 설정하게 해줘".
+  // 2026-12-22 사용자 결정: "기본 opus 설정도 5.6으로 변경해줘".
   assert.equal(DEFAULT_AGENT_MODEL, OPUS);
   assert.equal(AGENT_MODEL_OPTIONS[0].id, DEFAULT_AGENT_MODEL);
   assert.equal(PRIMARY_AGENT_MODEL, OPUS);
 });
 
-test("선택지는 Opus 5.5(기본) · 6.2 Sol · 6.1 Sol", () => {
+test("선택지는 Opus 5.6(기본) · Opus 5.5 · 6.2 Sol · 6.1 Sol", () => {
   const ids = AGENT_MODEL_OPTIONS.map((o) => o.id);
   // GPT 를 빼면 대시보드에서 되돌릴 길이 없어진다(되돌리기는 화면에서 6.2 를 고르는 것).
-  assert.deepEqual(ids, [OPUS, GPT, GPT_OLD]);
+  assert.deepEqual(ids, [OPUS, OPUS_OLD, GPT, GPT_OLD]);
   assert.ok(!ids.some((id) => id.startsWith("gpt-6.3")), "6.3(Astra)은 선택지에 넣지 않는다");
 });
 
 test("대체 모델은 서로 다른 제공자이고 선택지 안에 있다", () => {
   assert.equal(fallbackModelFor(OPUS), GPT);
+  assert.equal(fallbackModelFor(OPUS_OLD), GPT);
   assert.equal(fallbackModelFor(GPT), OPUS);
   assert.equal(fallbackModelFor(GPT_OLD), OPUS);
   for (const o of AGENT_MODEL_OPTIONS) {
@@ -79,7 +82,10 @@ test("화면 설명의 '기본값' 표기는 첫 항목(Opus)에만 붙는다", 
   // 설명이 말하는 대체 모델과 실제 대체 모델이 같아야 한다.
   for (const o of AGENT_MODEL_OPTIONS) {
     const label = AGENT_MODEL_OPTIONS.find((x) => x.id === o.fallbackModel)!.label;
-    assert.ok(o.description?.includes(`${label}로 임시 대체`), `${o.id}: ${o.description}`);
+    assert.ok(
+      [`${label}로 임시 대체`, `${label}으로 임시 대체`].some((t) => o.description?.includes(t)),
+      `${o.id}: ${o.description}`,
+    );
   }
 });
 
