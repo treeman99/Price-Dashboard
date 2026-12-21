@@ -34,7 +34,7 @@ web
 - 탭마다 자동 실행 스케줄(매일 / 매주·격주·N주마다 / 매월·말일)이 있고, 30분마다 누락분을 보충(catch-up)한다. 수동 '지금 갱신'은 스케줄이 꺼져 있어도 동작한다(로또는 화면에 버튼이 없다).
 - 맥이 잠들면(덮개를 닫고 배터리로 쓸 때 등) 자동 수집이 통째로 밀린다. 가동 중단 사후 보고가 이 사실을 알린다.
 - LLM은 기본이 Opus 5.5(`claude-opus-5-5`, 로컬 Claude 구독 로그인)이다(2026-12-20부터, 이전 Codex 6.2 Sol). 한도가 다 됐거나 로그인이 풀린 동안은 그 실행만 Codex 6.2 Sol로 임시 대체하고, 대시보드에서 Codex를 골랐을 때는 반대로 Opus 5.5가 대신한다. 로또만 Fable 5.1로 고정한다(통제 변인).
-- price 는 알림을 보내지 않는다(이메일·iMessage 발송 기능 제거). 뉴스·유튜브 요약은 `src/report/` 수집기가 Claude Opus 5.5·GPT-6.2 Sol·Gemini Helium 세 모델로 독립 취합해 Orca IT News 봇이 전달한다.
+- price 는 알림을 보내지 않는다(이메일·iMessage 발송 기능 제거). 뉴스·유튜브 요약은 `src/report/` 수집기가 Claude Opus 5.5·GPT-6.2 Sol·Gemini 4 Neon 세 모델로 독립 취합해 Orca IT News 봇이 전달한다.
 - 주요 데이터 원천: 네이버 검색 API(webkr/blog), 네이버 증권 API(Yahoo는 이 집 IP에서 429로 차단), 동행복권, GitHub, YouTube watch 페이지.
 
 ## Capabilities and Constraints

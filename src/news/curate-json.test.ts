@@ -108,7 +108,7 @@ test("Gemini 뉴스 큐레이션은 출력 스키마를 agy 에 넘기고, 재�
   const fixed = JSON.stringify({ categories: { ai: [] }, notes: null });
   const { calls, restore } = stub(['{"categories":{"ai":[{"title": tru e}]}}', fixed]);
   try {
-    await curateNews("2026-11-25", { model: "gemini-helium-high", strict: true, window: WINDOW, geekNews: null });
+    await curateNews("2026-11-25", { model: "gemini-4-neon-high", strict: true, window: WINDOW, geekNews: null });
     assert.equal(calls.length, 2);
     const schema = calls[0].jsonSchema as { properties?: { categories?: { properties?: Record<string, unknown> } } };
     assert.ok(schema, "본 호출에 스키마가 있어야 한다");
