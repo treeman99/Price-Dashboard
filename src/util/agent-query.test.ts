@@ -69,7 +69,7 @@ test("preview — 개행을 접고 길이를 제한한다", () => {
  * ------------------------------------------------------------------------- */
 
 const CODEX_MODEL = "gpt-6.2-sol";
-const OPUS_MODEL = "claude-opus-5-5"; // 공용 기본 모델(2026-12-20 부터)
+const OPUS_MODEL = "claude-opus-5-6"; // 공용 기본 모델(2026-12-22 부터, 그 전 이틀은 5.5)
 const codexOptions = { model: CODEX_MODEL } as Omit<Options, "abortController">;
 
 interface FakeCall {

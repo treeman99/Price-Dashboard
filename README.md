@@ -127,10 +127,11 @@ curl -s -X PUT localhost:7777/api/schedule -H 'content-type: application/json' \
 ## 사전 요구사항
 - **macOS** (launchd 서비스 등록 기준) / **Node.js 18 이상** (`node -v`로 확인, 권장 20+)
 - (선택) 네이버 개발자센터 검색 API 키 — 팝업·전시 탭의 webkr/blog 보강용. https://developers.naver.com/
-- (선택) Anthropic Console API 키 — Opus 5.5 큐레이션용
+- (선택) Anthropic Console API 키 — Opus 큐레이션용
 - `@anthropic-ai/claude-agent-sdk` **0.3.346 고정** — package.json 에 범위(`^`) 없이 적어 비교 실험을 마친 버전만 설치한다
-  (2026-12-20). `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다(0.1.x 는 HTTP 400 `claude_code_version_too_old`)
-- Claude 로그인(`claude` 실행 후 `/login`) — **기본 모델(Opus 5.5, `claude-opus-5-5`)** 이 Claude 구독 한도를 쓴다
+  (2026-12-20). `Opus 5.5` 는 번들 Claude Code 2.1.280+ 를 요구한다(0.1.x 는 HTTP 400 `claude_code_version_too_old`).
+  `Opus 5.6` 은 공식 문서가 2.1.354+ 를 권장하지만 이 버전(번들 2.1.346)에서 응답을 확인했다(2026-12-22)
+- Claude 로그인(`claude` 실행 후 `/login`) — **기본 모델(Opus 5.6, `claude-opus-5-6`)** 이 Claude 구독 한도를 쓴다
 - Codex CLI **0.172.0 이상** + ChatGPT 로그인 — Opus를 못 쓸 때의 대체 모델과 통합 보고서의 GPT(`gpt-6.2-sol`)가 정액제 크레딧을 쓴다
   (0.172.0·0.177.4 에서 실측 확인). 구버전 CLI 는 모르는 모델에 HTTP 400(`requires a newer version of Codex` 등)을 돌려주고,
   이 실패는 한도/로그인 신호가 아니라 임시 대체가 걸리지 않는다 → `npm install -g @openai/codex@latest`
@@ -167,7 +168,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 | 키 | 필수 | 설명 |
 |---|---|---|
 | `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | 팝업·전시에 필수 | 네이버 검색 API(webkr/blog). 팝업·전시 원본 코퍼스 = LLM 씨앗 + 링크 진실원 + 폴백. 없으면 그 탭이 빈 화면이 된다(다른 탭은 무관) |
-| `ANTHROPIC_API_KEY` | 선택 | Opus 5.5 큐레이션용. Codex 선택 시에는 불필요 |
+| `ANTHROPIC_API_KEY` | 선택 | Opus 큐레이션용. Codex 선택 시에는 불필요 |
 | `EVENTS_VERIFY_DATES` | 선택 | 팝업/전시 날짜 검증. 수집 뒤 서버가 링크 원문(robots.txt 준수, 우회 없음)에서 행사 기간을 다시 확인해 고치고 종료된 행사를 제외(확인 못 하면 그대로 둠). 끄려면 `EVENTS_VERIFY_DATES=false`(**대시보드 설정에서도 변경 가능, 대시보드 값 우선**). 2026-12-07 부터 insane-engine(`INSANE_*`)은 쓰지 않는다 |
 | `PORT` | 기본 7777 | 대시보드/API 포트 |
 | `EVENTS_COLLECT_TIME` · `REPORT_COLLECT_TIMES` · `STOCK_KR/US_COLLECT_TIMES` · `STOCK_PULSE_TIMES` | 기본 10:00 · 09:00,17:00 · 08:00 / 18:00 · 장중 매시 | 탭별 자동 수집 시각(로컬). `REPORT_COLLECT_TIMES` 는 뉴스·유튜브를 함께 갱신하는 세 모델 통합 보고서 일정. **대시보드 설정에서도 변경 가능(대시보드 값 우선)** — 화면에서는 요일·격주·매월까지 |
@@ -196,7 +197,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 > 나머지는 계속 `.env` 를 따른다 — '기본값으로 되돌리기'는 그 항목을 다시 `.env` 로 돌린다.
 > 비밀값·경로·포트는 `.env` 에서만 바꾼다.
 >
-> **AI 에이전트 선택**: 대시보드 상단에서 `Opus 5.5`(기본) · `Codex 6.2 Sol` · `Codex 6.1 Sol`(이전 세대) 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
+> **AI 에이전트 선택**: 대시보드 상단에서 `Opus 5.6`(기본) · `Opus 5.5`(이전 세대) · `Codex 6.2 Sol` · `Codex 6.1 Sol`(이전 세대) 중 고른다(팝업·전시·증시·스킬 랭킹 등에 적용 —
 > 뉴스·유튜브는 이 선택과 무관하게 세 모델 통합 보고서가 고정 모델로 수집한다).
 > Codex는 `codex login status`가 `Logged in using ChatGPT`일 때만 실행하며,
 > `OPENAI_API_KEY`/`CODEX_API_KEY`를 전달하거나 API 종량 과금으로 자동 전환하지 않는다.
@@ -206,8 +207,8 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 >
 > | 고른 모델 | 대체 모델 | 대체하는 경우 |
 > |---|---|---|
-> | `Opus 5.5` | `Codex 6.2 Sol` | Claude 구독 한도 소진(`You've hit your limit` 등)·로그인 풀림(`Not logged in`, `Failed to authenticate` 등)만 |
-> | `Codex 6.2 Sol`·`6.1 Sol` | `Opus 5.5` | ChatGPT 로그인이 아님·CLI 없음·정액제 한도 소진·시간 초과·백엔드 연결 실패 |
+> | `Opus 5.6`·`5.5` | `Codex 6.2 Sol` | Claude 구독 한도 소진(`You've hit your limit` 등)·로그인 풀림(`Not logged in`, `Failed to authenticate` 등)만 |
+> | `Codex 6.2 Sol`·`6.1 Sol` | `Opus 5.6` | ChatGPT 로그인이 아님·CLI 없음·정액제 한도 소진·시간 초과·백엔드 연결 실패 |
 >
 > 대시보드에 저장된 **선택은 그대로 유지**되고, 대체 중이라는 사실만 모델 버튼에 배지로 남는다.
 > 복귀에 정해진 시각은 없다 — 다음 실행에서 고른 모델이 다시 응답하는 순간 배지가 풀린다. 둘 다 막혔으면 서로
@@ -290,7 +291,7 @@ npx tsx src/cli.ts config                        # 현재 설정·경고 확인
 |---|---|
 | 대시보드에 "프론트가 아직 빌드되지 않았습니다" | `npm run web:build` 실행 후 새로고침 |
 | 모델 버튼에 "→ … 임시 대체" 배지 | 고른 모델을 지금 못 쓰는 상태(한도 소진 / 로그인 풀림). 배지 안에 사유·시작 시각이 있다. 선택은 그대로이고, 다음 수집에서 고른 모델이 응답하면 저절로 풀린다. 로그인이 원인이면 다시 로그인한 뒤(Opus는 터미널에서 `claude` → `/login`, Codex는 `codex login`) 다음 수집을 기다리거나 "지금 갱신"을 누르면 된다 |
-| Codex 수집이 로그인 오류로 실패 | `codex login` 실행 후 `codex login status`가 `Logged in using ChatGPT`인지 확인. API 키 로그인은 의도적으로 거부. 로그인이 풀린 동안에도 수집은 Opus 5.5로 대체 실행되므로 결과가 비지는 않는다 |
+| Codex 수집이 로그인 오류로 실패 | `codex login` 실행 후 `codex login status`가 `Logged in using ChatGPT`인지 확인. API 키 로그인은 의도적으로 거부. 로그인이 풀린 동안에도 수집은 Opus 5.6으로 대체 실행되므로 결과가 비지는 않는다 |
 | `ExperimentalWarning: SQLite ...` | Node 내장 SQLite 경고(무해). 서비스는 `NODE_NO_WARNINGS=1`로 숨김 |
 | 포트 충돌 | `.env`의 `PORT` 변경 후 재시작 |
 | launchd 서비스 상태 확인 | `launchctl print gui/$(id -u)/com.daegun.dailyprice \| head` / 로그: `logs/stderr.log` |

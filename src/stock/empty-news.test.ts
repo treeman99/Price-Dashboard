@@ -55,7 +55,7 @@ beforeEach(() => {
   calls.length = 0;
   replies = [];
   codexDown = false;
-  saveAgentModel("claude-opus-5-5"); // 공용 기본 모델
+  saveAgentModel("claude-opus-5-6"); // 공용 기본 모델
 });
 
 const input = {
@@ -90,9 +90,10 @@ test("뉴스 0건이면 같은 모델로 검색을 강조해 다시 조사하고
 
 test("★ 두 번째도 0건이면 다른 제공자의 모델로 조사한다(Opus 기본 → GPT, GPT 선택 → Opus)", async () => {
   for (const [picked, other] of [
+    ["claude-opus-5-6", "gpt-6.2-sol"],
     ["claude-opus-5-5", "gpt-6.2-sol"],
-    ["gpt-6.2-sol", "claude-opus-5-5"],
-    ["gpt-6.1-sol", "claude-opus-5-5"],
+    ["gpt-6.2-sol", "claude-opus-5-6"],
+    ["gpt-6.1-sol", "claude-opus-5-6"],
   ]) {
     saveAgentModel(picked);
     calls.length = 0;
@@ -108,7 +109,7 @@ test("마지막 재조사 모델이 막혀 있으면 0건이던 모델로 되돌
   codexDown = true;
   const s = await curateStock(input);
   assert.equal(s.source, "empty");
-  assert.deepEqual(calls.map((c) => c.model), ["claude-opus-5-5", "claude-opus-5-5", "gpt-6.2-sol"]);
+  assert.deepEqual(calls.map((c) => c.model), ["claude-opus-5-6", "claude-opus-5-6", "gpt-6.2-sol"]);
 });
 
 test("끝까지 0건이면 성공이 아니라 빈 스냅샷이다(발송하지 않고 catch-up 이 다시 시도)", async () => {

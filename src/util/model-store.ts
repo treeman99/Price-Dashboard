@@ -40,30 +40,40 @@ const STORE_PATH = path.join(path.dirname(config.dbPath), "model.json");
  * 2026-12-13: 사용자 결정("모든 곳에서 모델을 맞춰줘")으로 기본값을 gpt-6.2-sol 로 올렸다. 6.3(Astra)은 쓰지 않는다.
  * 2026-12-20: 사용자 결정("기본을 gpt로 하고 있던걸 opus로 기본 설정하게 해줘")으로 **기본값을 claude-opus-5-5 로** 바꾸고,
  * Opus 를 못 쓸 때 gpt-6.2-sol 로 대신하는 방향을 더했다. GPT 로 되돌리려면 대시보드에서 고르면 된다(코드 배포 없이).
+ * 2026-12-22: 사용자 결정("기본 opus 설정도 5.6으로 변경해줘")으로 기본값과 GPT 의 대체 모델을 claude-opus-5-6 으로 올렸다.
+ * Agent SDK 0.3.346(번들 2.1.346)에서 응답을 실측했다(공식 문서의 권장은 Claude Code 2.1.354 이상). 5.5 는 되돌리기용으로 남긴다.
+ * 통합 보고서의 Claude 는 이 목록과 무관하다(report/models.ts 의 REPORT_MODELS — 5.5 그대로).
  */
 export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [
   {
-    id: "claude-opus-5-5",
-    label: "Opus 5.5",
+    id: "claude-opus-5-6",
+    label: "Opus 5.6",
     description:
       "기본값 — Claude 구독 한도를 쓴다. 한도가 다 됐거나 로그인이 풀린 동안만 Codex 6.2 Sol로 임시 대체",
     fallbackModel: "gpt-6.2-sol",
   },
   {
+    id: "claude-opus-5-5",
+    label: "Opus 5.5",
+    description:
+      "이전 세대 Opus — 5.6에 문제가 있을 때 고른다. 한도가 다 됐거나 로그인이 풀린 동안만 Codex 6.2 Sol로 임시 대체",
+    fallbackModel: "gpt-6.2-sol",
+  },
+  {
     id: "gpt-6.2-sol",
     label: "Codex 6.2 Sol",
-    description: "ChatGPT 정액제 Codex(통합 보고서의 GPT와 같은 모델) — 못 쓰는 동안만 Opus 5.5로 임시 대체",
-    fallbackModel: "claude-opus-5-5",
+    description: "ChatGPT 정액제 Codex(통합 보고서의 GPT와 같은 모델) — 못 쓰는 동안만 Opus 5.6으로 임시 대체",
+    fallbackModel: "claude-opus-5-6",
   },
   {
     id: "gpt-6.1-sol",
     label: "Codex 6.1 Sol",
-    description: "이전 세대 Codex — 6.2에 문제가 있을 때 고른다. 못 쓰는 동안만 Opus 5.5로 임시 대체",
-    fallbackModel: "claude-opus-5-5",
+    description: "이전 세대 Codex — 6.2에 문제가 있을 때 고른다. 못 쓰는 동안만 Opus 5.6으로 임시 대체",
+    fallbackModel: "claude-opus-5-6",
   },
 ];
 
-/** 기본 모델 = 목록 첫 항목(Opus 5.5). */
+/** 기본 모델 = 목록 첫 항목(Opus 5.6). */
 export const DEFAULT_AGENT_MODEL = AGENT_MODEL_OPTIONS[0].id;
 
 /** 평상시 모델. 저장된 선택이 없을 때의 값이자 UI 의 '기본' 표식. */
