@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildPrompt,
   krPhase,
+  KR_MIN_NEWS,
   extractJson,
   normalizeVerdict,
   normalizeAttention,
@@ -131,10 +132,28 @@ test("buildPrompt(kr) — 17:00 슬롯은 마감 후, 장중 실행은 장중 �
   const open = at("2026-07-17 10:20");
   assert.match(open, /한국장 장중 점검/);
   assert.doesNotMatch(open, /개장 전|마감 후 정리/);
-  // 조사 주제 수·분류·출력 형식은 세 시점이 같다.
-  const tail = (p: string) => p.slice(p.indexOf("6. 글로벌 무역·관세 이슈"));
+  // 조사 주제 수·분류·출력 형식은 세 시점이 같다(최소 건수 지시의 '당일' 기준만 다르다).
+  const tail = (p: string) => p.slice(p.indexOf("6. 글로벌 무역·관세 이슈")).replace(/^- .+ 나온 기사를 먼저/m, "- 기사를 먼저");
   assert.equal(tail(after), tail(before));
   assert.equal(tail(open), tail(before));
+});
+
+test("buildPrompt — 최소 뉴스 건수 지시는 한국장에만 있고, 오래되거나 관계없는 기사로 채우지 말라는 조건이 함께 있다", () => {
+  const at = (now: string) => buildPrompt(krInput({ now }));
+  for (const [now, fresh] of [
+    ["2026-07-17 08:00", "지난 24시간 안에 나온 기사"],
+    ["2026-07-17 10:20", "오늘(2026-07-17) 나온 기사"],
+    ["2026-07-17 17:00", "오늘(2026-07-17) 나온 기사"],
+  ]) {
+    const p = at(now);
+    assert.ok(p.includes(`**서로 다른 소식 ${KR_MIN_NEWS}건 이상**`), now);
+    assert.ok(p.includes(`${fresh}를 먼저 채워라`), now);
+    assert.match(p, /오래된 기사나 한국장과 관계없는 기사를 넣지 마라/);
+    assert.match(p, /있는 만큼만 담는다/);
+  }
+  for (const role of ["both", "close", "preview"] as const) {
+    assert.doesNotMatch(buildPrompt(usInput({ role })), /최소 건수|\d+건 이상/, `미국장 ${role}`);
+  }
 });
 
 test("krPhase — 정규장 09:00~15:30 경계, 거래일이 오늘이 아니거나 시각을 모르면 개장 전", () => {

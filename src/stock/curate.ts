@@ -320,7 +320,7 @@ export function krPhase(now: string, sessionDate: string | null): KrPhase {
  * 옛 문안으로도 22회 모두 검색을 시작했다.
  * ⚠️ before 문구는 08:00 브리핑 그대로다 — 바꾸면 아침 브리핑이 함께 달라진다.
  */
-function krOpening(input: StockPromptInput): { intro: string; market: string; us: string } {
+function krOpening(input: StockPromptInput): { intro: string; market: string; us: string; fresh: string } {
   const day = input.sessionDate ?? "(거래일 미상)";
   switch (krPhase(input.now, input.sessionDate)) {
     case "after":
@@ -330,6 +330,7 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 오늘 시황과 마감 배경",
         us: "**전일 미국장 결과가 오늘 한국장에 미친 영향**",
+        fresh: `오늘(${day}) 나온 기사`,
       };
     case "open":
       return {
@@ -338,6 +339,7 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 장중 시황과 전일 마감 배경",
         us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
+        fresh: `오늘(${day}) 나온 기사`,
       };
     default:
       return {
@@ -345,9 +347,16 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 시황과 전일 마감 배경",
         us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
+        fresh: "지난 24시간 안에 나온 기사",
       };
   }
 }
+
+/**
+ * 한국장 브리핑의 최소 뉴스 건수. 미국장에는 넣지 않는다.
+ * 2026-12-21 공용 모델을 Opus 로 바꾼 뒤 한국장 뉴스가 18~21건(GPT)에서 9~13건으로 줄어 그 사이 값으로 잡았다.
+ */
+export const KR_MIN_NEWS = 15;
 
 /** 한국장 조사 지침. */
 function krSection(input: StockPromptInput): string {
@@ -371,6 +380,10 @@ function krSection(input: StockPromptInput): string {
 10. 외국인·기관 수급
 11. 특징주·급등주, 증권사 목표주가 상향
 12. 주도주·테마 수급
+
+뉴스 최소 건수: news[] 에 **서로 다른 소식 ${KR_MIN_NEWS}건 이상**을 담아라. 위 조사 주제를 고루 검색하고, ${KR_MIN_NEWS}건이 안 되면 덜 다룬 주제를 더 검색한다.
+- ${opening.fresh}를 먼저 채워라. 건수를 채우려고 **오래된 기사나 한국장과 관계없는 기사를 넣지 마라.** 같은 소식을 매체만 바꿔 여러 건으로 넣지도 마라.
+- 이 조건에 맞는 기사가 ${KR_MIN_NEWS}건이 안 되면 있는 만큼만 담는다.
 
 뉴스 분류(bucket) — 반드시 이 중 하나로만 표기: ${NEWS_BUCKETS.kr.map((b) => `"${b}"`).join(", ")}`;
 }
