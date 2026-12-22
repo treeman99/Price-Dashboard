@@ -1,6 +1,6 @@
 import { config } from "../config.ts";
 import { log } from "../util/log.ts";
-import { groupMinuteRows, settleRegularCloses, type RawMinuteRow } from "./regular-close.ts";
+import { groupMinuteRows, kstParts, settleRegularCloses, type RawMinuteRow } from "./regular-close.ts";
 import { closeCaution } from "../../shared/stock.ts";
 import type { StockMarket, StockPoint, StockSearchCandidate } from "../../shared/types.ts";
 
@@ -26,7 +26,7 @@ const US_INDICES = [
   { name: "나스닥", code: ".IXIC" },
 ] as const;
 
-/** 한국 지수: siseJson 의 symbol 값이 곧 코드다. */
+/** 한국 지수: 네이버 코드 ↔ 표시명. */
 const KR_INDICES = [
   { name: "코스피", code: "KOSPI" },
   { name: "코스닥", code: "KOSDAQ" },
@@ -108,35 +108,6 @@ function withChange(
     currency,
     ...(p.closeBasis ? { closeBasis: p.closeBasis } : {}),
   };
-}
-
-/**
- * siseJson.naver 응답 → 행 배열.
- * **JSON 이 아니다.** 파이썬 리터럴 형태의 텍스트라 작은따옴표를 큰따옴표로 바꿔야 파싱된다.
- * 첫 행은 헤더('날짜','시가',...)라 버린다.
- */
-export function parseSiseJson(text: string): Array<{ localDate: string; closePrice: number; accumulatedTradingVolume: number }> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text.replace(/'/g, '"'));
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  const out: Array<{ localDate: string; closePrice: number; accumulatedTradingVolume: number }> = [];
-  for (const row of parsed) {
-    // [날짜, 시가, 고가, 저가, 종가, 거래량, 외국인소진율] — 헤더 행은 날짜 자리가 'YYYYMMDD' 가 아니라 걸러진다.
-    if (!Array.isArray(row) || row.length < 6) continue;
-    const date = parseLocalDate(row[0]);
-    const close = parseNaverNumber(row[4]);
-    if (date == null || close == null) continue;
-    out.push({
-      localDate: (row[0] as string).trim(),
-      closePrice: close,
-      accumulatedTradingVolume: parseNaverNumber(row[5]) ?? 0,
-    });
-  }
-  return out;
 }
 
 /** 재시도 2회. 실패는 null — 시세 한 건 때문에 브리핑 전체가 죽으면 안 된다. */
@@ -294,28 +265,27 @@ export async function fetchHistory(
   }
 }
 
-/** 한국 지수 — siseJson(텍스트 리터럴)만이 지수 시계열을 준다. */
-async function fetchKrIndexHistory(code: string, days: number): Promise<StockPoint[]> {
+/**
+ * 지수 일별 시계열. /index/{code}/basic 은 현재가만 줘서 종목과 같은 차트 API 를 쓴다(라이브 확인함).
+ * 한국 지수는 애프터마켓의 영향을 받지 않아 일별 값이 곧 정규장 종가다(regular-close.ts 가 필요 없다).
+ */
+async function fetchIndexDaily(code: string, market: StockMarket, days: number, now: Date): Promise<StockPoint[]> {
   const { start, end } = calendarRange(days);
-  const url = `https://api.finance.naver.com/siseJson.naver?symbol=${code}&requestType=1&startTime=${start}&endTime=${end}&timeframe=day`;
-  const r = await fetchNaver(url, `지수(${code})`);
-  await politeDelay();
-  if (!r) return [];
-  const rows = parseSiseJson(await r.text());
-  return normalizeChartRows(rows, "KRW").slice(-days);
-}
-
-/** 미국 지수 — /index/{code}/basic 은 현재가만 주므로 시계열은 foreign 지수 차트에서 받는다(라이브 확인함). */
-async function fetchUsIndexHistory(code: string, days: number): Promise<StockPoint[]> {
-  const { start, end } = calendarRange(days);
-  const url = `https://api.stock.naver.com/chart/foreign/index/${encodeURIComponent(code)}/day?startDateTime=${start}0000&endDateTime=${end}2359`;
+  const path = market === "kr" ? "domestic" : "foreign";
+  const url = `https://api.stock.naver.com/chart/${path}/index/${encodeURIComponent(code)}/day?startDateTime=${start}0000&endDateTime=${end}2359`;
   const r = await fetchNaver(url, `지수(${code})`);
   await politeDelay();
   if (!r) return [];
   try {
     const rows = (await r.json()) as RawChartRow[];
     if (!Array.isArray(rows)) return [];
-    return normalizeChartRows(rows, "USD").slice(-days);
+    let daily = parseChartRows(rows);
+    // 08:00 브리핑은 직전 거래일로 끝나야 한다 — 개장 전에 오늘 점이 먼저 와도 쓰지 않는다.
+    if (market === "kr") {
+      const kst = kstParts(now);
+      daily = daily.filter((d) => d.date !== kst.date || kst.hm >= 900);
+    }
+    return withChanges(daily, currencyOf(market)).slice(-days);
   } catch (e) {
     log.warn(`네이버 시세 지수(${code}): 응답 파싱 실패 — ${(e as Error).message}`);
     return [];
@@ -325,16 +295,14 @@ async function fetchUsIndexHistory(code: string, days: number): Promise<StockPoi
 /** 시장별 주요 지수의 최근 N거래일. kr=코스피·코스닥, us=다우·S&P500·나스닥. */
 export async function fetchIndexHistory(
   market: StockMarket,
-  days: number
+  days: number,
+  now: Date = new Date()
 ): Promise<Array<{ name: string; code: string; points: StockPoint[] }>> {
   const defs = market === "kr" ? KR_INDICES : US_INDICES;
   const out: Array<{ name: string; code: string; points: StockPoint[] }> = [];
   // 네이버 부하를 피해 순차 조회한다(politeDelay 가 각 호출 뒤에 들어간다).
   for (const def of defs) {
-    const points =
-      market === "kr"
-        ? await fetchKrIndexHistory(def.code, days)
-        : await fetchUsIndexHistory(def.code, days);
+    const points = await fetchIndexDaily(def.code, market, days, now);
     if (points.length === 0) log.warn(`네이버 시세: ${def.name}(${def.code}) 시계열 비어 있음`);
     out.push({ name: def.name, code: def.code, points });
   }

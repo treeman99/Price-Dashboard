@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { config } from "../config.ts";
 import {
+  fetchIndexHistory,
   normalizeChartRows,
   normalizeSearchItems,
   parseLocalDate,
   parseNaverNumber,
-  parseSiseJson,
 } from "./quote.ts";
 
 // 픽스처는 전부 **실제 네이버 응답**에서 복사했다. 합성 데이터로 만들면
@@ -114,40 +116,43 @@ test("normalizeChartRows: 날짜 없는 행은 버리고, 종가 null 이면 cha
   assert.equal(pts[1].volume, null);
 });
 
-test("parseSiseJson: 파이썬 리터럴 텍스트 파싱 + 헤더 행 제거", () => {
-  // api.finance.naver.com/siseJson.naver 실제 응답 (작은따옴표 + 들쭉날쭉한 개행/탭까지 그대로)
-  const text = `
- [['날짜', '시가', '고가', '저가', '종가', '거래량', '외국인소진율'],
+/** fetch 를 실제 지수 응답으로 갈아끼우고 fetchIndexHistory 를 돌린다. */
+async function krIndices(now: string, body?: unknown) {
+  const fx = JSON.parse(fs.readFileSync(new URL("./__fixtures__/kr-index-day.json", import.meta.url), "utf8"));
+  const original = globalThis.fetch;
+  const delay = config.stockFetchDelayMs;
+  config.stockFetchDelayMs = 0;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    return Response.json(body ?? fx[url.includes("/KOSDAQ/") ? "KOSDAQ" : "KOSPI"]);
+  }) as typeof fetch;
+  try {
+    return { indices: await fetchIndexHistory("kr", 20, new Date(`${now}:00+09:00`)), urls };
+  } finally {
+    globalThis.fetch = original;
+    config.stockFetchDelayMs = delay;
+  }
+}
 
-
-
-["20260710", 807.0, 845.88, 800.39, 837.43, 490954, 0.0],
-
-["20260711", 837.43, 850.0, 830.0, 845.0, 500000, 0.0]]
-`;
-  const rows = parseSiseJson(text);
-
-  assert.equal(rows.length, 2); // 헤더 행이 빠졌는지
-  assert.deepEqual(rows[0], {
-    localDate: "20260710",
-    closePrice: 837.43,
-    accumulatedTradingVolume: 490954,
-  });
-
-  // 파서 출력이 차트 정규화로 그대로 흘러들어가는지 (지수 경로의 실제 연결)
-  const pts = normalizeChartRows(rows, "KRW");
-  assert.deepEqual(
-    pts.map((p) => p.date),
-    ["2026-07-10", "2026-07-11"]
-  );
-  assert.equal(pts[1].prevClose, 837.43);
-  assert.ok(Math.abs(pts[1].changePct! - 0.9040) < 0.001);
+test("fetchIndexHistory(kr): 코스피·코스닥 차트 응답 → 종가·등락률", async () => {
+  const { indices, urls } = await krIndices("2026-12-22T17:00");
+  assert.ok(urls.every((u) => u.startsWith("https://api.stock.naver.com/chart/domestic/index/")));
+  const last = indices.map((i) => i.points.at(-1)!);
+  assert.deepEqual(last.map((p) => [p.date, p.close, p.changePct!.toFixed(2)]), [
+    ["2026-12-22", 5173.41, "-2.21"],
+    ["2026-12-22", 744.27, "-1.97"],
+  ]);
 });
 
-test("parseSiseJson: 깨진 응답이면 throw 하지 않고 빈 배열", () => {
-  assert.deepEqual(parseSiseJson(""), []);
-  assert.deepEqual(parseSiseJson("<html>error</html>"), []);
-  assert.deepEqual(parseSiseJson("{}"), []);
+test("fetchIndexHistory(kr): 개장 전에는 오늘 점을 쓰지 않는다", async () => {
+  const { indices } = await krIndices("2026-12-22T08:00");
+  assert.deepEqual(indices.map((i) => i.points.at(-1)!.date), ["2026-12-21", "2026-12-21"]);
+});
+
+test("fetchIndexHistory(kr): 형식이 바뀐 응답이면 throw 하지 않고 빈 시계열", async () => {
+  const { indices } = await krIndices("2026-12-22T17:00", { code: "StockConflict" });
+  assert.deepEqual(indices.map((i) => i.points), [[], []]);
 });
 
 test("normalizeSearchItems: 실제 자동완성 응답 — stock 만, nationCode 로 시장 판정", () => {

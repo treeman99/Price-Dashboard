@@ -1,0 +1,61 @@
+{
+ "_source": "api.stock.naver.com/chart/domestic/index/{KOSPI,KOSDAQ}/day, 2026-12-22 20:4x KST 실제 응답의 마지막 3행",
+ "KOSPI": [
+  {
+   "localDate": "20261218",
+   "closePrice": 5150.48,
+   "openPrice": 5145.57,
+   "highPrice": 5236.44,
+   "lowPrice": 5113.76,
+   "accumulatedTradingVolume": 227718,
+   "foreignRetentionRate": 0.0
+  },
+  {
+   "localDate": "20261221",
+   "closePrice": 5290.34,
+   "openPrice": 5212.94,
+   "highPrice": 5305.79,
+   "lowPrice": 5156.03,
+   "accumulatedTradingVolume": 207619,
+   "foreignRetentionRate": 0.0
+  },
+  {
+   "localDate": "20261222",
+   "closePrice": 5173.41,
+   "openPrice": 5261.63,
+   "highPrice": 5289.79,
+   "lowPrice": 5152.49,
+   "accumulatedTradingVolume": 169452,
+   "foreignRetentionRate": 0.0
+  }
+ ],
+ "KOSDAQ": [
+  {
+   "localDate": "20261218",
+   "closePrice": 746.92,
+   "openPrice": 747.56,
+   "highPrice": 756.89,
+   "lowPrice": 742.03,
+   "accumulatedTradingVolume": 528409,
+   "foreignRetentionRate": 0.0
+  },
+  {
+   "localDate": "20261221",
+   "closePrice": 759.19,
+   "openPrice": 756.89,
+   "highPrice": 765.96,
+   "lowPrice": 755.03,
+   "accumulatedTradingVolume": 652428,
+   "foreignRetentionRate": 0.0
+  },
+  {
+   "localDate": "20261222",
+   "closePrice": 744.27,
+   "openPrice": 759.56,
+   "highPrice": 759.99,
+   "lowPrice": 741.34,
+   "accumulatedTradingVolume": 611023,
+   "foreignRetentionRate": 0.0
+  }
+ ]
+}
