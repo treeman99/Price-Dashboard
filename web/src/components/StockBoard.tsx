@@ -20,6 +20,7 @@ import {
   marketLabel,
   formatPrice,
   changeTone,
+  closeCaution,
   effectiveRole,
   isPreviewUpcoming,
   partitionWatchlist,
@@ -192,7 +193,12 @@ function PositionRow({ p }: { p: StockPositionReview }) {
       <td className={cn("num whitespace-nowrap text-right text-[15px] font-semibold", toneClass(p.pnlPct))}>
         {formatPnlPct(p.pnlPct)}
       </td>
-      <td className="num whitespace-nowrap text-right font-medium">{formatPrice(p.close, p.currency)}</td>
+      <td className="num whitespace-nowrap text-right font-medium">
+        {formatPrice(p.close, p.currency)}
+        {closeCaution(p.history) && (
+          <div className="whitespace-normal text-[12px] font-normal text-tone-warn">{closeCaution(p.history)}</div>
+        )}
+      </td>
       <td className="num whitespace-nowrap text-right text-muted-foreground">
         {formatPrice(p.avgPrice, p.currency)}
       </td>

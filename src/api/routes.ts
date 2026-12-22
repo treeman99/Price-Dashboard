@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, validateConfig } from "../config.ts";
-import { getStockPoints, upsertStockPoints } from "../db/repo.ts";
+import { getStockPoints, regularCloses, upsertStockPoints } from "../db/repo.ts";
 import {
   getEventsSnapshot,
   refreshEvents,
@@ -1276,7 +1276,7 @@ api.post("/stock/:market/tickers", async (req, res) => {
   }
 
   try {
-    const points = await fetchHistory(hit.quoteCode, market, HISTORY_DAYS);
+    const points = await fetchHistory(hit.quoteCode, market, HISTORY_DAYS, { stored: regularCloses(ticker.id) });
     if (points.length) upsertStockPoints(ticker.id, points, "naver");
   } catch (e) {
     log.warn(`신규 종목 시세 1차 조회 실패 [${ticker.name}]: ${(e as Error).message}`);

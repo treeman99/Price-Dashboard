@@ -12,7 +12,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { StockAnalysis, StockWatchItem, StockTicker, StockPoint } from "@shared/types";
-import { formatPrice, changeTone, movingAverage, weekChange } from "@shared/stock";
+import { formatPrice, changeTone, closeCaution, movingAverage, weekChange } from "@shared/stock";
 import { Button } from "@/components/ui/button";
 import { IconAction, StatusTag } from "@/components/ui/page";
 import { StockChart } from "./StockChart";
@@ -170,6 +170,8 @@ export function StockCard({
   // 스냅샷 값이 있으면 그쪽이 우선 — 브리핑이 다룬 거래일과 어긋나지 않게.
   const last = points.length ? points[points.length - 1] : null;
   const close = analysis.close ?? last?.close ?? null;
+  // 카드 숫자의 출처와 같은 시계열로 판정한다(브리핑 값이면 브리핑에 실린 이력).
+  const caution = closeCaution(analysis.close != null ? analysis.history : points);
   const changePct = analysis.changePct ?? last?.changePct ?? null;
   // 5일 등락·이동평균도 같은 이유로 받아둔 시세에서 계산한다(서버와 같은 식 — shared/stock.ts).
   // 휴장일·첫 수집 전에 옆 차트엔 한 달 치가 그려져 있는데 이 칸만 '-'이던 것을 메운다.
@@ -297,6 +299,7 @@ export function StockCard({
             </span>
             <ChangeMark pct={changePct} />
           </div>
+          {caution && <p className="mt-0.5 text-[12px] text-tone-warn">{caution}</p>}
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-3 border-t pt-2.5">

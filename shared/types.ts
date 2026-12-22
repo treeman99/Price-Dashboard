@@ -657,6 +657,11 @@ export interface StockPoint {
   volume: number | null;
   /** "KRW" | "USD" */
   currency: string;
+  /**
+   * 한국 종목 close 의 근거(src/stock/regular-close.ts). 미국·지수·예전 저장분에는 없다.
+   * regular=정규장 종가, live=장중 현재가, extended=정규장 종가를 확인 못 해 마감 뒤 거래 가격이 남은 것.
+   */
+  closeBasis?: "regular" | "live" | "extended";
 }
 
 /** 지수 1건 (코스피/코스닥/S&P500/나스닥/다우). */

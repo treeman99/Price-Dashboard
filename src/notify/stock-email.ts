@@ -31,6 +31,7 @@ import {
 import { listStocks } from "../stock/tickers.ts";
 import {
   changeTone,
+  closeCaution,
   effectiveRole,
   formatPrice,
   marketLabel,
@@ -45,6 +46,7 @@ import type {
   StockIndex,
   StockMarket,
   StockNewsItem,
+  StockPoint,
   StockPositionReview,
   StockSnapshot,
   StockWatchItem,
@@ -206,6 +208,12 @@ function newsSection(items: StockNewsItem[]): string {
     .join("");
 }
 
+/** 정규장 종가를 확인하지 못한 시세에만 붙는 안내 줄. 평소에는 빈 문자열이라 메일이 그대로다. */
+function cautionLine(history: StockPoint[]): string {
+  const text = closeCaution(history);
+  return text ? field("시세 주의", text) : "";
+}
+
 function indexRow(i: StockIndex): string {
   // rationale 이 없으면 outlook 을 감춘다 — 근거 없는 전망은 노출하지 않는다는 규칙(types.ts StockIndex 주석).
   const outlook = i.outlook && i.rationale ? field("전망", i.outlook) + field("근거", i.rationale) : "";
@@ -240,6 +248,7 @@ function analysisRow(a: StockAnalysis, cid: string | null): string {
     nameLine(a.name, [verdict]) +
       codeLine(a.symbol, [unverified]) +
       quoteLine(priceHtml(a.close, a.currency), a.changePct, "종가") +
+      cautionLine(a.history) +
       stats +
       img +
       field("요약", a.summary) +
@@ -259,6 +268,7 @@ function watchRow(w: StockWatchItem, marketNote?: string): string {
     nameLine(w.name) +
       codeLine(w.symbol, [statusTag(attentionLabel(w.attention)), marketNote ? statusTag(marketNote) : null]) +
       quoteLine(priceHtml(w.close, w.currency), w.changePct, "종가") +
+      cautionLine(w.history) +
       field("요약", w.summary) +
       // 전망은 근거가 있을 때만 — 종합 테이블과 같은 조건이라 표와 행이 서로 다른 말을 하지 않는다.
       (w.outlook && w.rationale ? field("전망", w.outlook) : "") +
@@ -449,6 +459,7 @@ function positionRow(p: StockPositionReview): string {
         `평단 ${priceHtml(p.avgPrice, p.currency)}`,
         `${escapeHtml(String(p.quantity))}주`,
       ])}</p>` +
+      cautionLine(p.history) +
       (levels.some(Boolean)
         ? `<p style="margin:2px 0 0;font-size:13px;color:${MUTED};${TNUM}">${metaLine(levels)}</p>`
         : "") +

@@ -224,6 +224,19 @@ export function changeTone(pct: number | null): "up" | "down" | "flat" {
 // ── 시세 파생 지표 (전부 quote.ts 가 가져온 점에서 계산 — LLM 미개입) ──
 // 서버(브리핑 스냅샷)와 화면(브리핑이 아직 없거나 휴장인 날의 카드)이 같은 식으로 계산하도록 여기 둔다.
 
+/**
+ * 마지막 시세가 정규장 종가 기준이 아닐 때 사용자에게 보일 안내. 문제없으면 null.
+ * 화면·메일·프롬프트가 모두 이 문구를 쓴다 — 다른 가격으로 조용히 바뀌지 않게 하는 장치다.
+ */
+export function closeCaution(points: StockPoint[] | undefined): string | null {
+  const last = points?.at(-1);
+  if (last?.closeBasis === "extended")
+    return "정규장 종가를 확인하지 못해 마감 뒤 거래(애프터마켓) 가격이 섞였을 수 있습니다.";
+  if (last && points?.at(-2)?.closeBasis === "extended")
+    return "전 거래일 정규장 종가를 확인하지 못해 등락률이 실제와 다를 수 있습니다.";
+  return null;
+}
+
 /** 최근 n거래일 종가 단순이동평균. 점이 부족하거나 종가가 없으면 null. */
 export function movingAverage(points: StockPoint[], n: number): number | null {
   const closes = points

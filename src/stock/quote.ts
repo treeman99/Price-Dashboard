@@ -1,5 +1,7 @@
 import { config } from "../config.ts";
 import { log } from "../util/log.ts";
+import { groupMinuteRows, settleRegularCloses, type RawMinuteRow } from "./regular-close.ts";
+import { closeCaution } from "../../shared/stock.ts";
 import type { StockMarket, StockPoint, StockSearchCandidate } from "../../shared/types.ts";
 
 /**
@@ -67,7 +69,13 @@ interface RawChartRow {
  * (LLM 이나 프론트가 계산하면 값이 갈리므로 서버가 단일 진실로 확정한다.)
  */
 export function normalizeChartRows(rows: RawChartRow[], currency: string): StockPoint[] {
-  const points = rows
+  return withChanges(parseChartRows(rows), currency);
+}
+
+type DailyRow = Pick<StockPoint, "date" | "close" | "volume" | "closeBasis">;
+
+function parseChartRows(rows: RawChartRow[]): DailyRow[] {
+  return rows
     .map((r) => ({
       date: parseLocalDate(r.localDate),
       close: parseNaverNumber(r.closePrice),
@@ -75,13 +83,15 @@ export function normalizeChartRows(rows: RawChartRow[], currency: string): Stock
     }))
     .filter((p): p is { date: string; close: number | null; volume: number | null } => p.date != null)
     .sort((a, b) => a.date.localeCompare(b.date));
+}
 
+function withChanges(points: DailyRow[], currency: string): StockPoint[] {
   return points.map((p, i) => withChange(p, i > 0 ? points[i - 1].close : null, currency));
 }
 
 /** 직전 종가를 붙여 changePct 를 확정한다. prev 가 0 이면 나눗셈이 무한대라 null 로 둔다. */
 function withChange(
-  p: { date: string; close: number | null; volume: number | null },
+  p: DailyRow,
   prevClose: number | null,
   currency: string
 ): StockPoint {
@@ -96,6 +106,7 @@ function withChange(
     changePct: changePct != null && Number.isFinite(changePct) ? changePct : null,
     volume: p.volume,
     currency,
+    ...(p.closeBasis ? { closeBasis: p.closeBasis } : {}),
   };
 }
 
@@ -222,8 +233,30 @@ export async function searchTicker(query: string): Promise<StockSearchCandidate[
   return normalizeSearchItems(Array.isArray(data.items) ? data.items : []);
 }
 
+/** 30분봉을 조회할 달력일 폭. 네이버가 최근 7거래일치만 주므로 더 넓혀도 늘지 않는다. */
+const MINUTE_RANGE_DAYS = 14;
+
+/** 한국 종목 30분봉(정규장 종가 확인용). 실패하면 빈 배열 — 호출부가 '확인 못 함'으로 표시한다. */
+async function fetchKrMinuteRows(quoteCode: string, now: Date): Promise<RawMinuteRow[]> {
+  const start = ymd(new Date(now.getTime() - MINUTE_RANGE_DAYS * 86400000));
+  const url = `https://api.stock.naver.com/chart/domestic/item/${encodeURIComponent(quoteCode)}/minute30?startDateTime=${start}0000&endDateTime=${ymd(now)}2359`;
+  const r = await fetchNaver(url, `30분봉(${quoteCode})`);
+  await politeDelay();
+  if (!r) return [];
+  try {
+    const rows = await r.json();
+    return Array.isArray(rows) ? (rows as RawMinuteRow[]) : [];
+  } catch (e) {
+    log.warn(`네이버 시세 30분봉(${quoteCode}): 응답 파싱 실패 — ${(e as Error).message}`);
+    return [];
+  }
+}
+
 /**
  * 최근 N거래일 종가. 오름차순(오래된→최신).
+ *
+ * 한국 종목은 일별 값을 **정규장 종가로 바꿔** 돌려준다(regular-close.ts 주석). opts.stored 는 전에
+ * 확인해 저장해 둔 정규장 종가(db/repo.ts regularCloses) — 30분봉이 닿지 않는 날짜를 메운다.
  *
  * 반환 구간보다 넓게 조회해서 changePct 를 먼저 계산한 뒤 마지막 N개만 자른다 —
  * 그래야 **첫 점에도 진짜 직전 종가**가 붙는다(잘라낸 뒤 계산하면 첫 점 changePct 가 항상 null).
@@ -231,7 +264,8 @@ export async function searchTicker(query: string): Promise<StockSearchCandidate[
 export async function fetchHistory(
   quoteCode: string,
   market: StockMarket,
-  days: number
+  days: number,
+  opts: { now?: Date; stored?: ReadonlyMap<string, number> } = {}
 ): Promise<StockPoint[]> {
   if (days <= 0) return [];
   const { start, end } = calendarRange(days);
@@ -244,7 +278,16 @@ export async function fetchHistory(
   try {
     const rows = (await r.json()) as RawChartRow[];
     if (!Array.isArray(rows)) return [];
-    return normalizeChartRows(rows, currencyOf(market)).slice(-days);
+    let daily = parseChartRows(rows);
+    if (market === "kr" && daily.length) {
+      const now = opts.now ?? new Date();
+      const bars = groupMinuteRows(await fetchKrMinuteRows(quoteCode, now));
+      daily = settleRegularCloses(daily, bars, opts.stored ?? new Map(), now);
+    }
+    const points = withChanges(daily, currencyOf(market)).slice(-days);
+    const caution = closeCaution(points);
+    if (caution) log.warn(`네이버 시세(${quoteCode}): ${caution}`);
+    return points;
   } catch (e) {
     log.warn(`네이버 시세 일별차트(${quoteCode}): 응답 파싱 실패 — ${(e as Error).message}`);
     return [];
