@@ -677,3 +677,10 @@ test("buildPrompt(us) + SEC — 공시·실적이 비어도 블록은 '없음'�
   assert.match(p, /\(조회된 분기 실적 없음\)/);
   assert.doesNotMatch(p, /※ AAPL/);
 });
+
+test("buildPrompt: 정규장 종가를 확인 못 한 종목만 시세표 아래에 주의를 적는다", () => {
+  const input = krInput();
+  assert.ok(!buildPrompt(input).includes("※ 삼성전자"));
+  const quotes = input.quotes.map((q, i) => (i === 0 ? { ...q, closeCaution: "정규장 종가 미확인" } : q));
+  assert.ok(buildPrompt({ ...input, quotes }).includes("※ 삼성전자: 정규장 종가 미확인"));
+});

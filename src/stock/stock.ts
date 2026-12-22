@@ -6,6 +6,8 @@ import { localDate } from "../util/date.ts";
 import { ensureSeedTickers, listStocks } from "./tickers.ts";
 import {
   upsertStockPoints,
+  regularCloses,
+  getStockBySymbol,
   startStockRun,
   finishStockRun,
   listHoldings,
@@ -49,7 +51,7 @@ import type {
   StockWatchItem,
   StockSearchCandidate,
 } from "../../shared/types.ts";
-import { movingAverage, normalizeSymbol, partitionWatchlist, weekChange } from "../../shared/stock.ts";
+import { closeCaution, movingAverage, normalizeSymbol, partitionWatchlist, weekChange } from "../../shared/stock.ts";
 
 /** 차트·이동평균에 쓰는 거래일 수. */
 const HISTORY_DAYS = 20;
@@ -268,7 +270,7 @@ async function gather(market: StockMarket): Promise<Gathered> {
   for (const t of tickers) {
     let points: StockPoint[] = [];
     try {
-      points = await fetchHistory(t.quoteCode, market, HISTORY_DAYS);
+      points = await fetchHistory(t.quoteCode, market, HISTORY_DAYS, { stored: regularCloses(t.id) });
       if (points.length) {
         // 저장은 종목별로 — upsertStockPoints 가 자체 트랜잭션을 열기 때문에
         // 여러 종목을 하나의 큰 트랜잭션으로 묶으면 중첩 BEGIN 으로 throw 한다.
@@ -291,6 +293,7 @@ async function gather(market: StockMarket): Promise<Gathered> {
       ma5: movingAverage(points, 5),
       ma20: movingAverage(points, 20),
       currency: last?.currency ?? (market === "kr" ? "KRW" : "USD"),
+      closeCaution: closeCaution(points),
     });
   }
 
@@ -485,7 +488,10 @@ async function verifyWatchlist(
       // ⚠️ 두번째 인자는 반드시 **hit.market** 이다. quoteCode 는 시장과 짝이고
       // quote.ts 가 이 값으로 domestic/foreign URL 을 가른다. 브리핑 market 을 그대로 넘기면
       // 해외 종목을 domestic 경로로 조회해 빈 배열이 오고, 새 드롭 정책상 조용히 증발한다.
-      const points = await fetchHistory(hit.quoteCode, hit.market, HISTORY_DAYS);
+      const registered = getStockBySymbol(hit.market, hit.symbol);
+      const points = await fetchHistory(hit.quoteCode, hit.market, HISTORY_DAYS, {
+        stored: registered ? regularCloses(registered.id) : undefined,
+      });
       const last = lastPoint(points);
       if (!last || last.close == null) {
         if (!last) lookupFailures++;

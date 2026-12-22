@@ -1,0 +1,359 @@
+{
+ "_source": "api.stock.naver.com 005380 day·minute30, 2026-12-22 20:4x KST 실제 응답에서 09:00·15:00·15:30·16:00·19:30 봉만 남김",
+ "day": [
+  {
+   "localDate": "20261211",
+   "closePrice": 274000.0,
+   "openPrice": 268000.0,
+   "highPrice": 278000.0,
+   "lowPrice": 264500.0,
+   "accumulatedTradingVolume": 606684,
+   "foreignRetentionRate": 23.71
+  },
+  {
+   "localDate": "20261214",
+   "closePrice": 271000.0,
+   "openPrice": 274000.0,
+   "highPrice": 277000.0,
+   "lowPrice": 268500.0,
+   "accumulatedTradingVolume": 300534,
+   "foreignRetentionRate": 23.66
+  },
+  {
+   "localDate": "20261215",
+   "closePrice": 268500.0,
+   "openPrice": 271000.0,
+   "highPrice": 271000.0,
+   "lowPrice": 263500.0,
+   "accumulatedTradingVolume": 422088,
+   "foreignRetentionRate": 23.63
+  },
+  {
+   "localDate": "20261216",
+   "closePrice": 265500.0,
+   "openPrice": 263500.0,
+   "highPrice": 266500.0,
+   "lowPrice": 259000.0,
+   "accumulatedTradingVolume": 365655,
+   "foreignRetentionRate": 23.59
+  },
+  {
+   "localDate": "20261217",
+   "closePrice": 266500.0,
+   "openPrice": 269000.0,
+   "highPrice": 270000.0,
+   "lowPrice": 260000.0,
+   "accumulatedTradingVolume": 347696,
+   "foreignRetentionRate": 23.59
+  },
+  {
+   "localDate": "20261218",
+   "closePrice": 274500.0,
+   "openPrice": 269500.0,
+   "highPrice": 278500.0,
+   "lowPrice": 263500.0,
+   "accumulatedTradingVolume": 649515,
+   "foreignRetentionRate": 23.63
+  },
+  {
+   "localDate": "20261221",
+   "closePrice": 320000.0,
+   "openPrice": 273500.0,
+   "highPrice": 320500.0,
+   "lowPrice": 273500.0,
+   "accumulatedTradingVolume": 2311283,
+   "foreignRetentionRate": 23.83
+  },
+  {
+   "localDate": "20261222",
+   "closePrice": 312000.0,
+   "openPrice": 317000.0,
+   "highPrice": 327500.0,
+   "lowPrice": 309000.0,
+   "accumulatedTradingVolume": 1536074,
+   "foreignRetentionRate": 23.83
+  }
+ ],
+ "minute30": [
+  {
+   "localDateTime": "20261214090000",
+   "currentPrice": 271750.0,
+   "openPrice": 274000.0,
+   "highPrice": 277000.0,
+   "lowPrice": 269500.0,
+   "accumulatedTradingVolume": 60151
+  },
+  {
+   "localDateTime": "20261214150000",
+   "currentPrice": 271500.0,
+   "openPrice": 271000.0,
+   "highPrice": 272000.0,
+   "lowPrice": 270500.0,
+   "accumulatedTradingVolume": 17906
+  },
+  {
+   "localDateTime": "20261214153000",
+   "currentPrice": 271000.0,
+   "openPrice": 271000.0,
+   "highPrice": 271000.0,
+   "lowPrice": 271000.0,
+   "accumulatedTradingVolume": 34408
+  },
+  {
+   "localDateTime": "20261214160000",
+   "currentPrice": 271500.0,
+   "openPrice": 271000.0,
+   "highPrice": 272000.0,
+   "lowPrice": 270500.0,
+   "accumulatedTradingVolume": 1457
+  },
+  {
+   "localDateTime": "20261214193000",
+   "currentPrice": 271000.0,
+   "openPrice": 271000.0,
+   "highPrice": 271000.0,
+   "lowPrice": 270000.0,
+   "accumulatedTradingVolume": 3131
+  },
+  {
+   "localDateTime": "20261215090000",
+   "currentPrice": 268000.0,
+   "openPrice": 271000.0,
+   "highPrice": 271000.0,
+   "lowPrice": 267500.0,
+   "accumulatedTradingVolume": 49940
+  },
+  {
+   "localDateTime": "20261215150000",
+   "currentPrice": 267500.0,
+   "openPrice": 266500.0,
+   "highPrice": 268500.0,
+   "lowPrice": 266500.0,
+   "accumulatedTradingVolume": 22672
+  },
+  {
+   "localDateTime": "20261215153000",
+   "currentPrice": 269000.0,
+   "openPrice": 269000.0,
+   "highPrice": 269000.0,
+   "lowPrice": 269000.0,
+   "accumulatedTradingVolume": 82045
+  },
+  {
+   "localDateTime": "20261215160000",
+   "currentPrice": 268500.0,
+   "openPrice": 268500.0,
+   "highPrice": 269000.0,
+   "lowPrice": 268500.0,
+   "accumulatedTradingVolume": 711
+  },
+  {
+   "localDateTime": "20261215193000",
+   "currentPrice": 268500.0,
+   "openPrice": 268500.0,
+   "highPrice": 268500.0,
+   "lowPrice": 268000.0,
+   "accumulatedTradingVolume": 1544
+  },
+  {
+   "localDateTime": "20261216090000",
+   "currentPrice": 262500.0,
+   "openPrice": 263500.0,
+   "highPrice": 264000.0,
+   "lowPrice": 260000.0,
+   "accumulatedTradingVolume": 64067
+  },
+  {
+   "localDateTime": "20261216150000",
+   "currentPrice": 265000.0,
+   "openPrice": 264000.0,
+   "highPrice": 265500.0,
+   "lowPrice": 264000.0,
+   "accumulatedTradingVolume": 15598
+  },
+  {
+   "localDateTime": "20261216153000",
+   "currentPrice": 266000.0,
+   "openPrice": 266000.0,
+   "highPrice": 266000.0,
+   "lowPrice": 266000.0,
+   "accumulatedTradingVolume": 68665
+  },
+  {
+   "localDateTime": "20261216160000",
+   "currentPrice": 265000.0,
+   "openPrice": 265000.0,
+   "highPrice": 265500.0,
+   "lowPrice": 265000.0,
+   "accumulatedTradingVolume": 532
+  },
+  {
+   "localDateTime": "20261216193000",
+   "currentPrice": 265500.0,
+   "openPrice": 265500.0,
+   "highPrice": 266000.0,
+   "lowPrice": 265000.0,
+   "accumulatedTradingVolume": 1004
+  },
+  {
+   "localDateTime": "20261217090000",
+   "currentPrice": 263750.0,
+   "openPrice": 269000.0,
+   "highPrice": 270000.0,
+   "lowPrice": 263000.0,
+   "accumulatedTradingVolume": 43111
+  },
+  {
+   "localDateTime": "20261217150000",
+   "currentPrice": 264500.0,
+   "openPrice": 263000.0,
+   "highPrice": 266000.0,
+   "lowPrice": 262500.0,
+   "accumulatedTradingVolume": 37747
+  },
+  {
+   "localDateTime": "20261217153000",
+   "currentPrice": 265000.0,
+   "openPrice": 265000.0,
+   "highPrice": 265000.0,
+   "lowPrice": 265000.0,
+   "accumulatedTradingVolume": 62124
+  },
+  {
+   "localDateTime": "20261217160000",
+   "currentPrice": 264500.0,
+   "openPrice": 264000.0,
+   "highPrice": 265500.0,
+   "lowPrice": 264000.0,
+   "accumulatedTradingVolume": 2306
+  },
+  {
+   "localDateTime": "20261217193000",
+   "currentPrice": 266500.0,
+   "openPrice": 266500.0,
+   "highPrice": 267000.0,
+   "lowPrice": 266000.0,
+   "accumulatedTradingVolume": 2015
+  },
+  {
+   "localDateTime": "20261218090000",
+   "currentPrice": 270000.0,
+   "openPrice": 269500.0,
+   "highPrice": 272500.0,
+   "lowPrice": 263500.0,
+   "accumulatedTradingVolume": 81129
+  },
+  {
+   "localDateTime": "20261218150000",
+   "currentPrice": 272000.0,
+   "openPrice": 274000.0,
+   "highPrice": 274000.0,
+   "lowPrice": 271500.0,
+   "accumulatedTradingVolume": 28340
+  },
+  {
+   "localDateTime": "20261218153000",
+   "currentPrice": 272500.0,
+   "openPrice": 272500.0,
+   "highPrice": 272500.0,
+   "lowPrice": 272500.0,
+   "accumulatedTradingVolume": 132033
+  },
+  {
+   "localDateTime": "20261218160000",
+   "currentPrice": 273500.0,
+   "openPrice": 273500.0,
+   "highPrice": 274000.0,
+   "lowPrice": 273000.0,
+   "accumulatedTradingVolume": 926
+  },
+  {
+   "localDateTime": "20261218193000",
+   "currentPrice": 274500.0,
+   "openPrice": 275000.0,
+   "highPrice": 275000.0,
+   "lowPrice": 274500.0,
+   "accumulatedTradingVolume": 2030
+  },
+  {
+   "localDateTime": "20261221090000",
+   "currentPrice": 290000.0,
+   "openPrice": 273500.0,
+   "highPrice": 290500.0,
+   "lowPrice": 273500.0,
+   "accumulatedTradingVolume": 202157
+  },
+  {
+   "localDateTime": "20261221150000",
+   "currentPrice": 313500.0,
+   "openPrice": 312000.0,
+   "highPrice": 314000.0,
+   "lowPrice": 311500.0,
+   "accumulatedTradingVolume": 137068
+  },
+  {
+   "localDateTime": "20261221153000",
+   "currentPrice": 314000.0,
+   "openPrice": 314000.0,
+   "highPrice": 314000.0,
+   "lowPrice": 314000.0,
+   "accumulatedTradingVolume": 202106
+  },
+  {
+   "localDateTime": "20261221160000",
+   "currentPrice": 315000.0,
+   "openPrice": 315500.0,
+   "highPrice": 315500.0,
+   "lowPrice": 313500.0,
+   "accumulatedTradingVolume": 13584
+  },
+  {
+   "localDateTime": "20261221193000",
+   "currentPrice": 320000.0,
+   "openPrice": 319500.0,
+   "highPrice": 320500.0,
+   "lowPrice": 319000.0,
+   "accumulatedTradingVolume": 29865
+  },
+  {
+   "localDateTime": "20261222090000",
+   "currentPrice": 322000.0,
+   "openPrice": 317000.0,
+   "highPrice": 323500.0,
+   "lowPrice": 315000.0,
+   "accumulatedTradingVolume": 321402
+  },
+  {
+   "localDateTime": "20261222150000",
+   "currentPrice": 314500.0,
+   "openPrice": 315500.0,
+   "highPrice": 316000.0,
+   "lowPrice": 314000.0,
+   "accumulatedTradingVolume": 34454
+  },
+  {
+   "localDateTime": "20261222153000",
+   "currentPrice": 316000.0,
+   "openPrice": 316000.0,
+   "highPrice": 316000.0,
+   "lowPrice": 316000.0,
+   "accumulatedTradingVolume": 48157
+  },
+  {
+   "localDateTime": "20261222160000",
+   "currentPrice": 313000.0,
+   "openPrice": 315500.0,
+   "highPrice": 315500.0,
+   "lowPrice": 313000.0,
+   "accumulatedTradingVolume": 4724
+  },
+  {
+   "localDateTime": "20261222193000",
+   "currentPrice": 312000.0,
+   "openPrice": 312000.0,
+   "highPrice": 312500.0,
+   "lowPrice": 311000.0,
+   "accumulatedTradingVolume": 18467
+  }
+ ]
+}

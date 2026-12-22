@@ -224,9 +224,22 @@ interface StockPointRow {
   change_pct: number | null;
   volume: number | null;
   currency: string;
+  source: string;
+}
+
+/** 정규장 종가로 확인된 행의 source 값. 접두사는 수집 출처, 접미사는 StockPoint.closeBasis 다. */
+const REGULAR_SOURCE = "naver-regular";
+
+/** 확인해 둔 정규장 종가(거래일 → 종가). quote.ts fetchHistory 의 stored 로 넘긴다. */
+export function regularCloses(stockId: number): Map<string, number> {
+  const rows = db()
+    .prepare("SELECT date, close FROM stock_points WHERE stock_id = ? AND source = ? AND close IS NOT NULL")
+    .all(stockId, REGULAR_SOURCE) as unknown as Array<{ date: string; close: number }>;
+  return new Map(rows.map((r) => [r.date, r.close]));
 }
 
 function rowToStockPoint(r: StockPointRow): StockPoint {
+  const basis = /-(regular|live|extended)$/.exec(r.source ?? "")?.[1] as StockPoint["closeBasis"];
   return {
     date: r.date,
     close: r.close,
@@ -234,6 +247,7 @@ function rowToStockPoint(r: StockPointRow): StockPoint {
     changePct: r.change_pct,
     volume: r.volume,
     currency: r.currency,
+    ...(basis ? { closeBasis: basis } : {}),
   };
 }
 
@@ -275,7 +289,7 @@ export function upsertStockPoints(
         // volume 컬럼은 INTEGER — 네이버가 실수로 주는 경우가 있어 반올림해 넣는다.
         p.volume == null ? null : Math.round(p.volume),
         p.currency || "KRW",
-        source,
+        p.closeBasis ? `${source}-${p.closeBasis}` : source,
         collectedAt
       );
     }

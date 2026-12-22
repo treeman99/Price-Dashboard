@@ -10,6 +10,7 @@ import {
   updateHolding as updateHoldingRow,
   createStock,
   getStockBySymbol,
+  regularCloses,
 } from "../db/repo.ts";
 import { searchTicker, fetchHistory } from "./quote.ts";
 import { pickWatchCandidate } from "./stock.ts";
@@ -143,7 +144,10 @@ export async function summarizeHoldings(market?: StockMarket): Promise<StockHold
   for (const h of holdings) {
     let points: StockPoint[] = [];
     try {
-      points = await fetchHistory(h.quoteCode, h.market, HISTORY_DAYS);
+      const ticker = getStockBySymbol(h.market, h.symbol);
+      points = await fetchHistory(h.quoteCode, h.market, HISTORY_DAYS, {
+        stored: ticker ? regularCloses(ticker.id) : undefined,
+      });
     } catch (e) {
       log.warn(`보유 종목 시세 조회 실패 ${h.name}(${h.symbol}): ${(e as Error).message}`);
     }

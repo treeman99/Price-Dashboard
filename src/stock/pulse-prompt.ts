@@ -1,5 +1,5 @@
 import { horizonDescription, horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
-import { formatPrice } from "../../shared/stock.ts";
+import { closeCaution, formatPrice } from "../../shared/stock.ts";
 import {
   fingerprint,
   findActionPhrases,
@@ -38,13 +38,14 @@ function holdingsTable(holdings: StockHoldingSummary[]): string {
   return holdings
     .map((h) => {
       const price = formatPrice(h.close, h.currency);
+      const caution = closeCaution(h.history);
       const avg = formatPrice(h.avgPrice, h.currency);
       const target = h.targetPrice != null ? formatPrice(h.targetPrice, h.currency) : "미설정";
       const stop = h.stopPrice != null ? formatPrice(h.stopPrice, h.currency) : "미설정";
       const memo = h.memo ? `\n  · 보유 이유(사용자 메모): ${h.memo}` : "";
       return (
         `- ${h.name} (${h.symbol} / ${h.market === "kr" ? "한국장" : "미국장"})\n` +
-        `  · 현재가 ${price} · 평단 ${avg} · 평가손익 ${formatPnlPct(h.pnlPct)}\n` +
+        `  · 현재가 ${price} · 평단 ${avg} · 평가손익 ${formatPnlPct(h.pnlPct)}${caution ? ` (※ ${caution})` : ""}\n` +
         `  · 목표가 ${target} · 손절가 ${stop}\n` +
         `  · 투자기간: ${horizonLabel(h.horizon)} — ${horizonDescription(h.horizon)}${memo}`
       );

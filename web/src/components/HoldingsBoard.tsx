@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, Trash2, Radio, AlertTriangle, Check } from "lucide-react";
 import type { StockHoldingSummary, StockMarket } from "@shared/types";
-import { marketLabel, formatPrice, changeTone } from "@shared/stock";
+import { marketLabel, formatPrice, changeTone, closeCaution } from "@shared/stock";
 import { formatPnlPct, horizonLabel, summarizeGroup } from "@shared/holdings";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -68,6 +68,7 @@ function HoldingRow({
   // 시세 조회 실패(close=null)도 행을 감추지 않는다 — 보유 사실은 시세와 무관하게 유효하고,
   // 감추면 사용자는 포지션이 사라진 것으로 오해한다(shared/holdings.ts summarizeHolding 주석).
   const noQuote = h.close == null;
+  const caution = closeCaution(h.history);
 
   return (
     <tr className="group">
@@ -82,6 +83,11 @@ function HoldingRow({
         {noQuote && (
           <p className="mt-0.5 flex items-center gap-1 text-[12px] text-tone-warn">
             <AlertTriangle className="h-3 w-3 shrink-0" /> 시세를 가져오지 못했습니다. 손익은 다음 조회 때 채워집니다.
+          </p>
+        )}
+        {caution && (
+          <p className="mt-0.5 flex items-center gap-1 text-[12px] text-tone-warn">
+            <AlertTriangle className="h-3 w-3 shrink-0" /> {caution}
           </p>
         )}
       </td>

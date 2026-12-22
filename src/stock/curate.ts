@@ -3,7 +3,7 @@ import { runStockAgent, extractJson as extractAgentJson } from "./agent.ts";
 import { fallbackModelFor, getAgentModel } from "../util/model-store.ts";
 import { localDate } from "../util/date.ts";
 import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
-import { formatPrice } from "../../shared/stock.ts";
+import { closeCaution, formatPrice } from "../../shared/stock.ts";
 import { IMPORTANT_8K_ITEMS, ITEMS_8K_KO, type SecDigest, type SecQuarter } from "./sec.ts";
 import { gateSnapshotLanguage } from "./language-gate.ts";
 import type {
@@ -78,6 +78,8 @@ export interface StockQuoteRow {
   ma5: number | null;
   ma20: number | null;
   currency: string;
+  /** 정규장 종가를 확인하지 못했을 때만 채워지는 안내(shared/stock.ts closeCaution). */
+  closeCaution?: string | null;
 }
 
 /** 프롬프트에 주입할 지수 1건의 확정된 값. */
@@ -160,7 +162,8 @@ function quoteTable(rows: StockQuoteRow[]): string {
         `${fmtPct(r.weekChangePct)} | ${fmtNum(r.ma5)} | ${fmtNum(r.ma20)} | ${r.currency} |`
     )
     .join("\n");
-  return `${head}\n${body}`;
+  const cautions = rows.filter((r) => r.closeCaution).map((r) => `\n※ ${r.name}: ${r.closeCaution}`);
+  return `${head}\n${body}${cautions.join("")}`;
 }
 
 function indexTable(rows: IndexQuoteRow[]): string {
@@ -181,10 +184,11 @@ function positionSection(rows: PositionPromptRow[]): string {
       const pulse = pulseNotes.length
         ? `\n  · 지난 24시간 실시간 취합에서 잡힌 것:\n${pulseNotes.map((n) => `    - ${n}`).join("\n")}`
         : "\n  · 지난 24시간 실시간 취합: 특이사항 없음";
+      const caution = closeCaution(h.history);
       return (
         `- ${h.name} (${h.symbol}) · 투자기간 ${horizonLabel(h.horizon)}\n` +
         `  · 현재가 ${formatPrice(h.close, h.currency)} · 평단 ${formatPrice(h.avgPrice, h.currency)} · ` +
-        `평가손익 ${formatPnlPct(h.pnlPct)}\n` +
+        `평가손익 ${formatPnlPct(h.pnlPct)}${caution ? ` (※ ${caution})` : ""}\n` +
         `  · 목표가 ${target} · 손절가 ${stop}${memo}${pulse}`
       );
     })

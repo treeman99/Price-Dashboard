@@ -244,6 +244,13 @@ test("buildStockEmailHtml: verified=false 면 '시세 미검증' 배지", () => 
   assert.ok(!buildStockEmailHtml(snapshot()).includes("시세 미검증"));
 });
 
+test("buildStockEmailHtml: 정규장 종가를 확인 못 한 시세에는 주의 문구가 붙고, 평소에는 없다", () => {
+  const base = analysis();
+  const history = [{ ...base.history[0], closeBasis: "extended" as const }];
+  assert.ok(buildStockEmailHtml(snapshot({ analyses: [{ ...base, history }] })).includes("정규장 종가를 확인하지 못해"));
+  assert.ok(!buildStockEmailHtml(snapshot()).includes("정규장 종가를 확인하지 못해"));
+});
+
 // ── 해외 참고 분리 ─────────────────────────────────────────────
 // 한국장 브리핑에 NVDA 가 '오늘의 관심 종목'으로, 그것도 원화 표기로 실렸던 사건의 회귀 방지.
 
