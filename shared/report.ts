@@ -19,7 +19,7 @@ export function compactModelLabel(label: string): string {
 
 export interface DailyReportModel {
   key: string;
-  /** 표시명(예: "Claude Opus 5.5"). */
+  /** 표시명(예: "Claude Opus 5.6"). */
   label: string;
   /** 요청한 모델 ID. */
   model: string;

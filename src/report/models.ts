@@ -17,6 +17,8 @@ import { LlmJsonError } from "../util/llm-json.ts";
  *   주소로 냈다(3건 모두 보고서 대표 링크로 나감). Neon 도 지난 7일 14회에 258건 중 18건을 냈고, 사용자는 이를 알고
  *   골랐다(봇 홈 verification/weekly-improve-2026-12-20/first-run-check-20261221.md).
  *   다른 Gemini 로 자동 대체하지 않는다. Neon 이 실패하면 그 회차에서 건너뛴다.
+ * - 2026-12-22 사용자 결정("전부 5.6으로 올려")으로 Claude 를 `claude-opus-5-5` → `claude-opus-5-6` 으로 올렸다(수집·편집 공통).
+ *   지난 보고서의 "Opus 5.5" 표기는 각 회차 report.json 에 저장된 값이라 바뀌지 않는다.
  * - 배열 순서 = 최종 편집 우선순위(Opus → GPT → Gemini).
  */
 export interface ModelSpec {
@@ -26,13 +28,13 @@ export interface ModelSpec {
 }
 
 export const REPORT_MODELS: ModelSpec[] = [
-  { key: "claude", label: "Claude Opus 5.5", model: "claude-opus-5-5" },
+  { key: "claude", label: "Claude Opus 5.6", model: "claude-opus-5-6" },
   { key: "gpt", label: "GPT-6.2 Sol", model: "gpt-6.2-sol" },
   { key: "gemini", label: "Gemini 4 Neon", model: "gemini-4-neon-high" },
 ];
 
 /** 보고서·탭 화면에 쓰는 짧은 표시명(찾은 모델 표기). */
-export const MODEL_SHORT: Record<string, string> = { claude: "Opus 5.5", gpt: "GPT-6.2 Sol", gemini: "Gemini 4 Neon" };
+export const MODEL_SHORT: Record<string, string> = { claude: "Opus 5.6", gpt: "GPT-6.2 Sol", gemini: "Gemini 4 Neon" };
 
 export type ModelOutcome = "success" | "skipped-limit" | "skipped-error";
 

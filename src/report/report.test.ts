@@ -355,10 +355,10 @@ test("세 모델 모두 성공: 같은 사건은 하나로(세 모델 표기), �
   assert.equal(r.counts.afterMerge, 3);
   const md = fs.readFileSync(r.reportPath, "utf8");
   assert.match(md, /3개 모델 모두 독립 취합 성공/);
-  assert.match(md, /찾은 모델: Opus 5\.5, Gemini 4 Neon, GPT-6\.2 Sol/);
+  assert.match(md, /찾은 모델: Opus 5\.6, Gemini 4 Neon, GPT-6\.2 Sol/);
   assert.match(md, /양자 신기록\(단독\)[\s\S]*찾은 모델: Gemini 4 Neon/);
   assert.match(md, /근거 차이: 모델별 날짜 표기가 다름/);
-  assert.match(md, /편집 모델: Claude Opus 5\.5 \(`claude-opus-5-5`\)/);
+  assert.match(md, /편집 모델: Claude Opus 5\.6 \(`claude-opus-5-6`\)/);
   assert.match(md, /추천 채널 신규 업로드/);
   assert.match(md, /영상 본문은 시청하지 않음/);
   const cp = readCheckpoint(out);
@@ -385,12 +385,12 @@ test("세 모델 모두 성공: 같은 사건은 하나로(세 모델 표기), �
   assert.equal(rj.news[0].items.length, 2);
   assert.equal(rj.news[0].items[0].title, "앤트로픽 새 모델", "대표는 원출처(Opus 원본)");
   assert.equal(rj.news[0].items[0].key, "https://anthropic.com/news/x", "항목 키 = 정규화 URL");
-  assert.deepEqual(rj.news[0].items[0].foundBy, ["Opus 5.5", "Gemini 4 Neon", "GPT-6.2 Sol"]);
+  assert.deepEqual(rj.news[0].items[0].foundBy, ["Opus 5.6", "Gemini 4 Neon", "GPT-6.2 Sol"]);
   assert.equal(rj.youtube[0].items.length, 1);
   assert.equal(rj.youtube[0].items[0].key, "yt:abcdefghijk");
   assert.equal(rj.youtube[0].items[0].videoId, "abcdefghijk");
   assert.equal(rj.seedsOnly.length, 1);
-  assert.equal(rj.editor.model, "claude-opus-5-5");
+  assert.equal(rj.editor.model, "claude-opus-5-6");
 });
 
 test("한 모델 한도: 짧은 1회 재시도 후 '한도로 건너뜀', 나머지로 보고서·체크포인트 진행, 사유 원문 표시", async () => {
@@ -495,7 +495,7 @@ test("편집 우선순위: Opus 가 건너뛰면 GPT, Opus 편집 실패 시 다
   const r = await run(path.join(tmpRoot, "editor-b"), b.deps);
   assert.deepEqual(b.editorCalls, ["claude", "gpt"]);
   assert.equal(r.editor.spec?.key, "gpt");
-  assert.match(fs.readFileSync(r.reportPath, "utf8"), /편집 실패 시도: `claude-opus-5-5`/);
+  assert.match(fs.readFileSync(r.reportPath, "utf8"), /편집 실패 시도: `claude-opus-5-6`/);
 });
 
 test("편집기가 단독 항목을 빠뜨리면 그 편집을 버리고 결정론적 통합으로도 단독 항목을 보존한다", async () => {
