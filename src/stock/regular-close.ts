@@ -97,7 +97,8 @@ function closeFromBars(bars: Bar[], closeHm: number, settled: boolean): number |
   return bars.filter((b) => b.hm < closeHm).at(-1)?.close ?? null;
 }
 
-function kstParts(now: Date): { date: string; hm: number } {
+/** 서울 기준 날짜와 시각(HHmm). */
+export function kstParts(now: Date): { date: string; hm: number } {
   const iso = new Date(now.getTime() + 9 * 3600_000).toISOString();
   return { date: iso.slice(0, 10), hm: Number(iso.slice(11, 13) + iso.slice(14, 16)) };
 }
