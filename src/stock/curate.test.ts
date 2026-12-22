@@ -19,6 +19,7 @@ import {
   NEWS_BUCKETS,
   type StockPromptInput,
 } from "./curate.ts";
+import { NEWS_SOURCE_RULES } from "./news-sources.ts";
 
 // ── 픽스처 ──
 
@@ -153,6 +154,21 @@ test("buildPrompt — 최소 뉴스 건수 지시는 한국장에만 있고, 오
   }
   for (const role of ["both", "close", "preview"] as const) {
     assert.doesNotMatch(buildPrompt(usInput({ role })), /최소 건수|\d+건 이상/, `미국장 ${role}`);
+  }
+});
+
+test("buildPrompt — 뉴스 출처 지시는 미국장 모든 역할에만 있고, 한국장 작성 지침에는 아무것도 끼어들지 않는다", () => {
+  const news = (p: string) => p.slice(p.indexOf("- news[]:"), p.indexOf("- analyses[]:"));
+  const base = `- news[]: 조사한 뉴스를 bucket 별로 정리한다. date 는 발행일 "YYYY-MM-DD". 링크는 실제 기사 URL.
+  최근(1~2일 내) 기사를 우선하고, 날짜가 불명확하면 넣지 마라.
+`;
+  for (const role of ["both", "close", "preview"] as const) {
+    assert.equal(news(buildPrompt(usInput({ role }))), `${base}${NEWS_SOURCE_RULES}\n`, role);
+  }
+  for (const time of ["08:00", "10:20", "17:00"]) {
+    const p = buildPrompt(krInput({ now: `2026-07-17 ${time}` }));
+    assert.equal(news(p), base, time);
+    assert.doesNotMatch(p, /기사 하나\(같은 링크\)|thecompanychronicle|홍보 글/, time);
   }
 });
 

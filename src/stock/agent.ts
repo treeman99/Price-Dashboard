@@ -1,6 +1,7 @@
 import { tabTimeoutMs } from "../settings/tab-settings.ts";
 import { runAgentQueryText } from "../util/agent-query.ts";
 import { getAgentModel } from "../util/model-store.ts";
+import { EXCLUDED_FETCH_RULES } from "./news-sources.ts";
 
 /**
  * **증시 전용 에이전트.** 증시와 관련된 LLM 호출은 예외 없이 이 파일을 지난다.
@@ -144,6 +145,7 @@ export async function runStockAgent(opts: RunStockAgentOptions): Promise<string>
     {
       tools,
       ...(tools.length ? { allowedTools: tools } : {}),
+      ...(mode === "briefing" ? { disallowedTools: EXCLUDED_FETCH_RULES } : {}),
       permissionMode: "bypassPermissions",
       settingSources: [],
       model: opts.model ?? getAgentModel(), // 공용 모델 — 분리 대상이 아니다(파일 상단 주석 참고)
