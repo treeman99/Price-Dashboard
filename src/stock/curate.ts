@@ -6,6 +6,7 @@ import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
 import { closeCaution, formatPrice } from "../../shared/stock.ts";
 import { IMPORTANT_8K_ITEMS, ITEMS_8K_KO, type SecDigest, type SecQuarter } from "./sec.ts";
 import { gateSnapshotLanguage } from "./language-gate.ts";
+import { NEWS_SOURCE_RULES, tidyNews } from "./news-sources.ts";
 import type {
   StockMarket,
   StockSnapshot,
@@ -580,7 +581,9 @@ ${input.positions?.length ? `\n${positionSection(input.positions)}\n` : ""}${
 - indices[]: 위 지수 각각에 대해 comment(관측된 사실 요약) / outlook(전망 서술) / rationale(전망 사유)를 쓴다.
   **name 은 위 [확정 시세 — 지수] 의 표기를 그대로** 쓴다(서버가 name 으로 값을 붙인다).
 - news[]: 조사한 뉴스를 bucket 별로 정리한다. date 는 발행일 "YYYY-MM-DD". 링크는 실제 기사 URL.
-  최근(1~2일 내) 기사를 우선하고, 날짜가 불명확하면 넣지 마라.
+  최근(1~2일 내) 기사를 우선하고, 날짜가 불명확하면 넣지 마라.${
+    input.market === "us" ? `\n${NEWS_SOURCE_RULES}` : ""
+  }
 - analyses[]: **위 표의 등록 종목만**, symbol 을 표와 **정확히 동일하게** 적는다(서버가 symbol 로 시세를 붙인다).
   summary(관찰된 사실) / outlook(전망) / rationale(전망 사유) / risks(리스크 요인) / verdict(${VERDICTS.join(
     " · "
@@ -796,9 +799,11 @@ export function normalizeCurated(
     indices: arr(p?.indices)
       .map(normalizeIndexNarrative)
       .filter((x): x is IndexNarrative => !!x),
-    news: arr(p?.news)
-      .map((r) => normalizeNewsItem(r, market, role))
-      .filter((x): x is StockNewsItem => !!x),
+    news: tidyNews(
+      arr(p?.news)
+        .map((r) => normalizeNewsItem(r, market, role))
+        .filter((x): x is StockNewsItem => !!x)
+    ),
     analyses,
     // 관심 종목은 등록 종목과 겹치지 않는다(StockSnapshot.watchlist 주석 §601).
     watchlist: arr(p?.watchlist)

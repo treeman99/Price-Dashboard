@@ -75,3 +75,23 @@ test("증시: 대시보드 운영 설정(분)을 저장하면 다음 실행부�
   }
   assert.deepEqual(calls, [9 * 60_000, 7 * 60_000]);
 });
+
+test("증시: 제외 사이트 열람 차단은 브리핑에만 걸고, 웹 도구 자체는 그대로 둔다", async () => {
+  const calls: { tools?: unknown; disallowedTools?: string[] }[] = [];
+  const restore = __setAgentQueryDepsForTest({
+    runClaude: async (_prompt, options) => {
+      calls.push(options);
+      return "{}";
+    },
+    clearFallback: () => false,
+  });
+  try {
+    await runStockAgent({ mode: "briefing", prompt: "테스트", label: "한국장", model: "claude-opus-5-6" });
+    await runStockAgent({ mode: "pulse", prompt: "테스트", label: "13:00", model: "claude-opus-5-6" });
+  } finally {
+    restore();
+  }
+  assert.deepEqual(calls[0].disallowedTools, ["WebFetch(domain:thecompanychronicle.com)"]);
+  assert.equal(calls[1].disallowedTools, undefined);
+  for (const c of calls) assert.deepEqual(c.tools, ["WebSearch", "WebFetch"]);
+});
