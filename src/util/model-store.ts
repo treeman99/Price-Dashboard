@@ -41,7 +41,7 @@ const STORE_PATH = path.join(path.dirname(config.dbPath), "model.json");
  * 2026-12-20: 사용자 결정("기본을 gpt로 하고 있던걸 opus로 기본 설정하게 해줘")으로 **기본값을 claude-opus-5-5 로** 바꾸고,
  * Opus 를 못 쓸 때 gpt-6.2-sol 로 대신하는 방향을 더했다. GPT 로 되돌리려면 대시보드에서 고르면 된다(코드 배포 없이).
  * 2026-12-22: 사용자 결정("기본 opus 설정도 5.6으로 변경해줘")으로 기본값과 GPT 의 대체 모델을 claude-opus-5-6 으로 올렸다.
- * Agent SDK 0.3.346(번들 2.1.346)에서 응답을 실측했다(공식 문서의 권장은 Claude Code 2.1.354 이상). 5.5 는 되돌리기용으로 남긴다.
+ * Agent SDK 0.3.354(번들 2.1.354, 공식 문서의 권장 최소 버전)에서 응답을 실측했다. 5.5 는 되돌리기용으로 남긴다.
  * 통합 보고서의 Claude 는 이 목록과 무관하다(report/models.ts 의 REPORT_MODELS — 같은 날 따로 5.6 으로 올렸다).
  */
 export const AGENT_MODEL_OPTIONS: AgentModelOption[] = [

@@ -20,7 +20,7 @@
     "daily:report:resolve-links": "tsx src/report/resolve-links-cli.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.346",
+    "@anthropic-ai/claude-agent-sdk": "0.3.354",
     "@napi-rs/canvas": "^1.0.0",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
