@@ -115,10 +115,14 @@ function timeoutFor(mode: StockAgentMode): number {
  * 처음엔 30으로 잡았다가 올렸다 — 실측(2026-07-27)에서 정상 조사 중인 런이 **5분 만에 33턴,
  * 도구 17회**를 썼다. 프롬프트가 조사 주제 4개를 순차 검색으로 요구하니(병렬 도구 호출 금지)
  * 주제당 6~8턴은 정상 소요다. 30은 정상 동작을 잘라내는 값이었다.
+ *
+ * 브리핑은 60이었다가 80으로 올렸다(2026-12-23 사용자 결정) — 미국장 브리핑의 모델 왕복이 하루 사이
+ * 30회에서 53회로 늘어 60에 가까워졌다. 시간 제한(15분)은 그대로다.
+ * ⚠️ 로그의 "N턴"은 응답 메시지 수라 이 상한이 세는 왕복보다 크다(같은 실행이 로그 86턴, 왕복 53회).
  */
 function maxTurnsFor(mode: StockAgentMode): number {
   if (mode === "language-fix") return 1;
-  return mode === "pulse" ? 50 : 60;
+  return mode === "pulse" ? 50 : 80;
 }
 
 export interface RunStockAgentOptions {
