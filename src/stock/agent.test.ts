@@ -76,6 +76,27 @@ test("증시: 대시보드 운영 설정(분)을 저장하면 다음 실행부�
   assert.deepEqual(calls, [9 * 60_000, 7 * 60_000]);
 });
 
+test("증시: 모델 왕복 상한은 브리핑 80, 펄스 50 이다", async () => {
+  const calls: unknown[] = [];
+  const record = async (_prompt: string, options: unknown) => {
+    calls.push((options as { maxTurns?: unknown }).maxTurns);
+    return "{}";
+  };
+  const restore = __setAgentQueryDepsForTest({
+    runClaude: record,
+    runCodex: record,
+    recordFallback: () => false,
+    clearFallback: () => false,
+  });
+  try {
+    await runStockAgent({ mode: "briefing", prompt: "테스트", label: "미국장" });
+    await runStockAgent({ mode: "pulse", prompt: "테스트", label: "13:00" });
+  } finally {
+    restore();
+  }
+  assert.deepEqual(calls, [80, 50]);
+});
+
 test("증시: 제외 사이트 열람 차단은 브리핑에만 걸고, 웹 도구 자체는 그대로 둔다", async () => {
   const calls: { tools?: unknown; disallowedTools?: string[] }[] = [];
   const restore = __setAgentQueryDepsForTest({
