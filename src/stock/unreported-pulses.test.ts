@@ -221,3 +221,12 @@ test("★ 칸을 만들다 오류가 나도 브리핑은 성공으로 끝난다"
   assert.ok(!("unreportedPulses" in s));
   assert.ok(repo.getStockBriefing("kr", DAY, "08:00"));
 });
+
+test("제목이 근거의 첫 문장으로 바뀐 펄스는 설명에 같은 문장을 되풀이하지 않는다", () => {
+  const first = "예시국 정부가 가상 광물 수출 허가제를 검토한다고 밝혔다.";
+  const next = "시행 시기는 정해지지 않았다.";
+  assert.equal(pick([rec("15:01", first, { rationale: `${first} ${next}` })])?.items[0].summary, next);
+  assert.equal(pick([rec("15:01", first, { rationale: first })])?.items[0].summary, "");
+  // 길어서 잘린 제목인데 다른 문장이 없으면 잘리지 않은 문장을 보여 준다.
+  assert.equal(pick([rec("15:01", `${first.slice(0, 20)}…`, { rationale: first })])?.items[0].summary, first);
+});

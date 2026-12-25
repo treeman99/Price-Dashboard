@@ -6,6 +6,7 @@ import {
   normalizeDirection,
   normalizeSeverity,
   normalizeTrigger,
+  splitSentences,
 } from "../../shared/pulse.ts";
 import type {
   PulseImpact,
@@ -163,6 +164,10 @@ function normalizeSource(r: unknown): PulseSource | null {
   };
 }
 
+function shorten(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
 const VALID_MARKETS: StockMarket[] = ["kr", "us"];
 
 /**
@@ -199,31 +204,33 @@ export function normalizeImpact(
   const market = VALID_MARKETS.includes(rawMarket) ? rawMarket : null;
 
   const stripped: string[] = [];
-  const clean = (text: string): string => {
+  /** 권유 문장만 빼고 남긴다. 단어만 지우면 "…를 권한다" 같은 잔해가 남아 더 이상하다. */
+  const keepFacts = (text: string): string => {
     const hits = findActionPhrases(text);
     if (!hits.length) return text;
     stripped.push(...hits);
-    // 문장 단위로 잘라낸다. 단어만 지우면 "…를 권한다" 같은 잔해가 남아 더 이상하다.
-    return (
-      text
-        .split(/(?<=[.!?。])\s+|\n+/)
-        .filter((s) => !findActionPhrases(s).length)
-        .join(" ")
-        .trim() || PULSE_REDACTED
-    );
+    return splitSentences(text)
+      .filter((s) => !findActionPhrases(s).length)
+      .join(" ")
+      .trim();
   };
+  const cleanRationale = keepFacts(rationale);
+  // 제목은 보통 한 문장이라 걸리면 통째로 사라진다. 그러면 무슨 소식인지 알 수 없고, 같은 대체 문구끼리
+  // 중복으로 판정되기도 한다. 근거에서 살아남은 첫 문장을 제목으로 쓴다.
+  const cleanHeadline = keepFacts(headline) || shorten(splitSentences(cleanRationale)[0], 80) || PULSE_REDACTED;
+  const name = str(o?.name, 100);
 
   const impact: PulseImpact = {
     symbol,
     // symbol 이 확정됐는데 market 이 비면 거시로 오분류된다(상한이 갈린다). 심볼이 있으면
     // 시장은 호출부가 보유 원장에서 채워 넣는다 — 여기서는 LLM 값만 검증한다.
     market: symbol ? market : null,
-    name: str(o?.name, 100) || headline.slice(0, 40),
+    name: name || cleanHeadline.slice(0, 40),
     direction: normalizeDirection(o?.direction),
     severity: normalizeSeverity(o?.severity),
-    headline: clean(headline),
-    rationale: clean(rationale),
-    risks: clean(risks),
+    headline: cleanHeadline,
+    rationale: cleanRationale || PULSE_REDACTED,
+    risks: keepFacts(risks) || PULSE_REDACTED,
     sources,
     // 심볼이 없으면 종목 트리거일 수 없다 — 'company' 로 오면 'macro' 로 바로잡는다.
     // 그러지 않으면 거시 이슈가 종목 상한을 먹는다.

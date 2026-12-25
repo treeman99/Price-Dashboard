@@ -147,6 +147,45 @@ test("findActionPhrases: 한글·영문 매매 지시를 모두 잡는다", () =
   );
 });
 
+// ── 실제로 잘렸던 세 회차(2026-12) ──
+
+test("12-22 14:00: 외국인 순매도 제목과 위험 문장이 그대로 남는다", () => {
+  const headline = "외국인 코스피 순매도 1조3000억원대로 확대, 삼성전자·SK하이닉스 오후 낙폭 커져";
+  const risks =
+    "외국인이 순매수로 돌아서면 부정적 판정은 약해진다. 반대로 순매도가 길어지거나 중국 공장 장비 반입 제한이 구체화되면 영향은 더 커질 수 있다.";
+  const r = normalizeImpact(raw({ symbol: null, headline, risks }), KNOWN);
+  assert.ok(r);
+  assert.equal(r.value.impact.headline, headline);
+  assert.equal(r.value.impact.risks, risks);
+  assert.deepEqual(r.strippedAction, []);
+});
+
+test("12-24 01:00·10:00: '사라질 수 있다'는 매매 지시가 아니다", () => {
+  for (const risks of [
+    "인상 전망이 이미 가격에 반영됐거나 이후 물가·고용 지표가 둔화하면 부정적 영향은 사라질 수 있다.",
+    "대중국 반도체 수출통제 법안의 서명 여부가 남아 있어, 법안이 발효되고 중국이 대응에 나서면 긍정 효과가 사라질 수 있다.",
+  ])
+    assert.equal(normalizeImpact(raw({ risks }), KNOWN)?.value.impact.risks, risks);
+});
+
+test("제목이 권유로 걸리면 근거의 살아남은 첫 문장을 제목으로 쓴다", () => {
+  const r = normalizeImpact(
+    raw({ name: "", headline: "엔비디아 지금 매수하라", rationale: "지금이 매수 기회다. 회사가 매출 전망을 높였다. 재고도 줄었다." }),
+    KNOWN
+  );
+  assert.ok(r);
+  assert.equal(r.value.impact.headline, "회사가 매출 전망을 높였다.");
+  assert.equal(r.value.impact.name, "회사가 매출 전망을 높였다.", "종목명 대신 원래 제목이 새어 나가면 안 된다");
+  assert.equal(r.value.impact.rationale, "회사가 매출 전망을 높였다. 재고도 줄었다.");
+});
+
+test("긴 근거 문장은 제목 길이로 줄이고, 근거까지 모두 권유면 대체 문구를 쓴다", () => {
+  const long = normalizeImpact(raw({ headline: "매도하라", rationale: `${"가".repeat(200)}.` }), KNOWN);
+  assert.equal(long?.value.impact.headline.length, 80);
+  const none = normalizeImpact(raw({ headline: "매도하라", rationale: "지금 매도하라." }), KNOWN);
+  assert.match(none!.value.impact.headline, /제외했습니다/);
+});
+
 // ── 정규화 폴백 ──
 
 test("알 수 없는 severity/direction 은 가장 보수적인 값으로 접는다", () => {

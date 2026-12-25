@@ -144,7 +144,10 @@ function summaryOf(r: PulseAlertRecord): string {
   const text = r.impact.rationale ?? "";
   if (text.includes(PULSE_REDACTED)) return "";
   const sentences = sentencesOf(text).map((s) => s.trim());
-  const line = sentences.find((s) => !NO_CONTENT.test(s)) ?? sentences[0] ?? "";
+  // 권유 표현이 걸린 제목은 근거의 첫 문장으로 바뀌어 저장된다(normalizeImpact). 같은 문장을 두 번 보이지 않는다.
+  const { headline } = r.impact;
+  const repeated = (s: string) => s.startsWith(headline.replace(/…$/, ""));
+  const line = sentences.find((s) => !NO_CONTENT.test(s) && !repeated(s)) ?? sentences.find((s) => s !== headline) ?? "";
   return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line;
 }
 
