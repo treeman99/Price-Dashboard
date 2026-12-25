@@ -134,6 +134,17 @@ CREATE TABLE IF NOT EXISTS stock_runs (
   PRIMARY KEY (date, market)
 );
 
+-- 모델이 실제로 써서 끝난 브리핑 회차. 다음 브리핑이 펄스를 어디서부터 읽을지의 근거다(src/stock/pulse-window.ts).
+-- stock_runs 는 하루 한 행이라 같은 날 뒤 회차가 앞 회차의 시각을 덮어쓴다. 휴장·실패 회차는 여기 적지 않는다.
+CREATE TABLE IF NOT EXISTS stock_briefings (
+  market      TEXT NOT NULL,             -- 'kr' (미국장은 24시간 창을 그대로 써서 적지 않는다)
+  date        TEXT NOT NULL,             -- YYYY-MM-DD (로컬 수집일)
+  slot        TEXT NOT NULL,             -- 'HH:mm'
+  pulse_from  TEXT NOT NULL,             -- 읽은 펄스 구간 [from, to) ISO datetime
+  pulse_to    TEXT NOT NULL,
+  PRIMARY KEY (market, date, slot)
+);
+
 CREATE INDEX IF NOT EXISTS idx_stock_points_date ON stock_points(date);
 
 -- ── 보유 종목 (한국장·미국장과 별도 탭) ──

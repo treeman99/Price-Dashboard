@@ -41,6 +41,7 @@ import {
   foreignSectionTitle,
 } from "../../shared/stock.ts";
 import { formatPnlPct, horizonLabel, pnlTone } from "../../shared/holdings.ts";
+import { pulsePeriodLabel } from "../../shared/pulse.ts";
 import type {
   StockAnalysis,
   StockIndex,
@@ -438,7 +439,7 @@ export function buildStockEmailParts(
  * 목표가·손절가는 **거리(%)로만** 표시한다. 도달 알림은 인터뷰에서 트리거로 선택되지
  * 않았으므로 여기서 "도달!" 같은 행동 신호를 만들면 사용자가 요청하지 않은 알림이 된다.
  */
-function positionRow(p: StockPositionReview): string {
+function positionRow(p: StockPositionReview, pulseSince?: string): string {
   const level = (label: string, price: number | null, pct: number | null): string | null =>
     price == null ? null : `${label} ${strong(priceHtml(price, p.currency))} (${escapeHtml(formatPnlPct(pct))})`;
   const levels = [level("목표", p.targetPrice, p.toTargetPct), level("손절", p.stopPrice, p.toStopPct)];
@@ -464,7 +465,7 @@ function positionRow(p: StockPositionReview): string {
         ? `<p style="margin:2px 0 0;font-size:13px;color:${MUTED};${TNUM}">${metaLine(levels)}</p>`
         : "") +
       field(null, p.factors) +
-      field("지난 24시간 실시간 취합", p.pulseSummary)
+      field(`${pulsePeriodLabel(pulseSince)} 실시간 취합`, p.pulseSummary)
   );
 }
 
@@ -478,7 +479,7 @@ function positionSection(s: StockSnapshot): string {
   return (
     sectionHeader({ title: "내 포지션 점검", accent: TAB_COLOR.holdings, count: positions.length, first: true }) +
     notice("손익·거리 수치는 서버가 계산한 값이며, 서술은 AI 영향도 판정입니다. 매매 권유가 아닙니다.", "muted") +
-    positions.map(positionRow).join("")
+    positions.map((p) => positionRow(p, s.pulseSince)).join("")
   );
 }
 

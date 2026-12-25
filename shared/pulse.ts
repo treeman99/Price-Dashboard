@@ -39,6 +39,18 @@ export const DIRECTION_EMOJI: Record<PulseDirection, string> = {
   neutral: "➡️",
 };
 
+/** 펄스 시각 표기 — 로컬(KST) "MM-DD HH:mm". 구간이 며칠에 걸칠 수 있어 날짜를 함께 적는다. */
+export function pulseTimeLabel(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 브리핑이 읽은 펄스 구간의 이름. 프롬프트·메일·화면이 같은 말을 쓴다. 시작 시각이 없으면(미국·예전 스냅샷) 24시간 창이다. */
+export function pulsePeriodLabel(since?: string | null): string {
+  return since ? `직전 브리핑(${pulseTimeLabel(since)}) 이후` : "지난 24시간";
+}
+
 export const TRIGGER_LABEL: Record<PulseImpact["trigger"], string> = {
   person: "인물 발언",
   company: "종목 직격",

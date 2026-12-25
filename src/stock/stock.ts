@@ -41,8 +41,18 @@ import {
 import { sendStockEmail, stockChannelOffReason } from "../notify/stock-email.ts";
 import { stockSlotRoleDetail } from "./slot-role.ts";
 import { gatherSec } from "./sec.ts";
+import {
+  MACRO_PULSE_NOTES,
+  PULSE_NOTES_PER_SYMBOL,
+  pulseNoteLines,
+  readPulses,
+  recordBriefing,
+  resolvePulseWindow,
+  type PulseWindow,
+} from "./pulse-window.ts";
 import { getSchedule } from "../scheduler/schedule-store.ts";
 import type {
+  PulseAlertRecord,
   StockMarket,
   StockSlotRole,
   StockSnapshot,
@@ -538,11 +548,11 @@ async function verifyWatchlist(
   return { items: kept, lookupFailures };
 }
 
-/** 포지션 점검에 실을 '지난 24시간' 창. 브리핑이 하루 1~2회라 24시간이면 빈틈이 없다. */
+/** 미국 브리핑의 포지션 점검에 실을 '지난 24시간' 창. 국내는 직전 브리핑 이후를 읽는다(krPulseNotes). */
 const PULSE_LOOKBACK_HOURS = 24;
 
 /**
- * 심볼 → 지난 24시간 펄스 헤드라인. **문턱 미달('below')·상한 절삭('capped') 건도 포함**한다.
+ * 심볼 → 지난 24시간 펄스 헤드라인(미국 브리핑). **문턱 미달('below')·상한 절삭('capped') 건도 포함**한다.
  *
  * 그게 이 함수의 존재 이유다. 펄스는 화면도 이메일도 없어서(인터뷰 결정) 문자로 나가지 못한
  * 판정은 원장에만 남는다. 여기서 걷어 브리핑에 실어야 사용자에게 도달한다 — 발송된 것만
@@ -569,7 +579,39 @@ function pulseNotesBySymbol(): Map<string, string[]> {
 }
 
 /**
- * 이 시장의 보유 종목 + 확정 손익 + 24시간 펄스 요약.
+ * 직전 국내 브리핑 이후의 펄스(국내 브리핑). 심볼별 묶음과, 종목 없는 거시·섹터 묶음(2026-12-25 사용자 결정)을 따로 만든다.
+ * 문턱 미달·상한 절삭 건도 담는 이유는 pulseNotesBySymbol 과 같다.
+ * 원장을 못 읽으면 window 가 null 이다 — 회차 경계를 적지 않아야 다음 브리핑이 그 몫까지 다시 읽는다.
+ */
+function krPulseNotes(
+  date: string,
+  slot: string
+): { notes: Map<string, string[]>; macro: string[]; window: PulseWindow | null } {
+  const notes = new Map<string, string[]>();
+  try {
+    const window = resolvePulseWindow("kr", date, slot);
+    const bySymbol = new Map<string, PulseAlertRecord[]>();
+    const macro: PulseAlertRecord[] = [];
+    for (const r of readPulses(window)) {
+      const key = r.impact.symbol?.toUpperCase();
+      if (key) bySymbol.set(key, [...(bySymbol.get(key) ?? []), r]);
+      else macro.push(r);
+    }
+    for (const [key, list] of bySymbol) notes.set(key, pulseNoteLines(list, PULSE_NOTES_PER_SYMBOL));
+    const counts = [...bySymbol].map(([key, list]) => `${key} ${list.length}`).join(", ");
+    log.info(
+      `증시 펄스 구간 [kr] ${date} 슬롯 ${slot} — ${window.from} ~ ${window.to} (근거 ${window.basis}), ` +
+        `종목 펄스 ${[...bySymbol.values()].reduce((n, l) => n + l.length, 0)}건${counts ? ` (${counts})` : ""}, 거시·섹터 ${macro.length}건`
+    );
+    return { notes, macro: pulseNoteLines(macro, MACRO_PULSE_NOTES), window };
+  } catch (e) {
+    log.warn(`펄스 원장 조회 실패 [kr] (포지션 섹션은 취합 요약 없이 진행): ${(e as Error).message}`);
+    return { notes: new Map(), macro: [], window: null };
+  }
+}
+
+/**
+ * 이 시장의 보유 종목 + 확정 손익 + 펄스 요약.
  *
  * 시세는 **gather() 가 이미 가져온 값을 재사용**한다. 보유 종목은 등록 시 자동으로 등록
  * 종목(stocks)에 들어가므로(holdings.ts mirrorToTickers) 대부분 g.quotes 안에 이미 있다.
@@ -579,11 +621,10 @@ function pulseNotesBySymbol(): Map<string, string[]> {
  * 자동 등록이 실패했던 종목은 g.quotes 에 없어 close=null 로 실린다 — 감추지 않는다
  * (summarizeHolding 주석: 보유 사실은 시세와 무관하게 유효하다).
  */
-function buildPositionRows(market: StockMarket, g: Gathered): PositionPromptRow[] {
+function buildPositionRows(market: StockMarket, g: Gathered, notes: Map<string, string[]>): PositionPromptRow[] {
   const holdings = listHoldings(market);
   if (!holdings.length) return [];
   const quoteBySymbol = new Map(g.quotes.map((q) => [q.symbol.toUpperCase(), q]));
-  const notes = pulseNotesBySymbol();
   let missing = 0;
 
   const rows = holdings.map((h) => {
@@ -753,6 +794,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     const sec = market === "us" ? await gatherSec(g.quotes.map((q) => q.symbol)) : null;
 
     // ── 3. LLM 서술 (숫자는 전부 g 에서 나온다) ──
+    const krPulse = market === "kr" ? krPulseNotes(today, slot) : null;
     const curated = await curateStock({
       market,
       today,
@@ -766,7 +808,9 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       exchangeRate: g.exchangeRate,
       histories: g.histories,
       indexHistories: g.indexHistories,
-      positions: buildPositionRows(market, g),
+      positions: buildPositionRows(market, g, krPulse?.notes ?? pulseNotesBySymbol()),
+      pulseSince: krPulse?.window?.from,
+      macroPulses: krPulse?.macro,
       sec,
     });
 
@@ -818,6 +862,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     const ok = snapshot.source === "llm" && !quoteOutage;
     const notifiedMap = loadNotifiedMap(today, market);
     let { email: emailed, imessage: imessaged } = slotNotified(notifiedMap, slot);
+    const alreadyDelivered = emailed;
     // 포지션 점검도 '내용'으로 친다. 보유 종목만 등록하고 등록 종목·뉴스가 비는 구성에서
     // 이걸 빼면 매일 '내용 0건'으로 판정돼 브리핑이 영영 발송되지 않는다.
     const hasContent =
@@ -848,6 +893,8 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       source: snapshot.source,
       notifiedBySlot: mergeNotified(notifiedMap, slot, { email: emailed, imessage: imessaged }),
     });
+    // 성공한 국내 회차만 '직전 브리핑'이 된다. 발송 뒤에 적으므로 도중에 죽으면 다음 브리핑이 그 몫까지 다시 읽는다.
+    if (krPulse?.window && ok) recordBriefing(market, today, slot, krPulse.window, emailed && !alreadyDelivered);
     // 관심 종목 수를 domestic/foreign 으로 쪼개 찍는다 — 배포 후 며칠간 이 비율로
     // '프롬프트 강화가 먹히는지'(해외 유출이 줄어드는지)를 로그만으로 관찰할 수 있어야 한다.
     const wl = partitionWatchlist(snapshot);

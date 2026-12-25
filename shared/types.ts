@@ -814,6 +814,8 @@ export interface StockSnapshot {
    * 런타임 검증이 없고, 이 필드 도입 이전 디스크 스냅샷에는 키가 없다. 읽는 쪽은 `?? []`.
    */
   positions?: StockPositionReview[];
+  /** 포지션 점검의 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 지난 24시간이다. */
+  pulseSince?: string;
 }
 
 // ── 보유 종목 (한국장·미국장과 별도 탭) ──
@@ -909,7 +911,7 @@ export interface StockHoldingSummary extends StockHolding {
 export interface StockPositionReview extends StockHoldingSummary {
   /** 오늘 이 종목에 작용하는 요인. 투자 권유 금지 — 관측된 사실과 그 영향 방향만. */
   factors: string;
-  /** 지난 24시간 펄스 요약. 문자 문턱을 넘지 못한 건이 회수되는 유일한 경로. */
+  /** 펄스 요약(구간은 StockSnapshot.pulseSince). 문자 문턱을 넘지 못한 건이 회수되는 유일한 경로. */
   pulseSummary: string | null;
 }
 

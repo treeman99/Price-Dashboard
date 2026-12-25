@@ -364,6 +364,62 @@ export function getStockRun(
   return { ok: r.ok === 1, detail };
 }
 
+/** `before`(로컬 날짜) 이전 날들의 실행 결과를 최신 순으로. detail 파싱 실패는 null. */
+export function recentStockRuns(
+  market: StockMarket,
+  before: string
+): Array<{ startedAt: string; ok: boolean; detail: unknown }> {
+  const rows = db()
+    .prepare("SELECT started_at, ok, detail FROM stock_runs WHERE market = ? AND date < ? ORDER BY date DESC LIMIT 90")
+    .all(market, before) as unknown as Array<{ started_at: string; ok: number; detail: string | null }>;
+  return rows.map((r) => {
+    let detail: unknown = null;
+    try {
+      detail = r.detail ? JSON.parse(r.detail) : null;
+    } catch {
+      detail = null;
+    }
+    return { startedAt: r.started_at, ok: r.ok === 1, detail };
+  });
+}
+
+// ── 브리핑 회차 기록 (펄스를 어디까지 읽었는지) ──────────
+
+export interface StockBriefingRecord {
+  market: StockMarket;
+  date: string;
+  slot: string;
+  pulseFrom: string;
+  pulseTo: string;
+}
+
+export function saveStockBriefing(b: StockBriefingRecord): void {
+  db()
+    .prepare(
+      `INSERT INTO stock_briefings (market, date, slot, pulse_from, pulse_to) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(market, date, slot) DO UPDATE SET pulse_from = excluded.pulse_from, pulse_to = excluded.pulse_to`
+    )
+    .run(b.market, b.date, b.slot, b.pulseFrom, b.pulseTo);
+}
+
+export function getStockBriefing(market: StockMarket, date: string, slot: string): StockBriefingRecord | null {
+  const r = db()
+    .prepare("SELECT pulse_from, pulse_to FROM stock_briefings WHERE market = ? AND date = ? AND slot = ?")
+    .get(market, date, slot) as { pulse_from: string; pulse_to: string } | undefined;
+  return r ? { market, date, slot, pulseFrom: r.pulse_from, pulseTo: r.pulse_to } : null;
+}
+
+/** (date, slot) 보다 앞선 마지막 회차가 펄스를 읽은 시각. 슬롯은 "HH:mm" 이라 사전순이 곧 시간순이다. */
+export function previousStockBriefing(market: StockMarket, date: string, slot: string): string | null {
+  const r = db()
+    .prepare(
+      `SELECT pulse_to FROM stock_briefings WHERE market = ? AND (date < ? OR (date = ? AND slot < ?))
+       ORDER BY date DESC, slot DESC LIMIT 1`
+    )
+    .get(market, date, date, slot) as { pulse_to: string } | undefined;
+  return r?.pulse_to ?? null;
+}
+
 // ── 보유 종목 ───────────────────────────────────────────
 
 interface HoldingRow {
@@ -702,12 +758,20 @@ export function recentPulseAlerts(hours: number): PulseAlertRecord[] {
   return rows.map(rowToPulse);
 }
 
-/** 최근 `hours` 시간 전체(문턱 미달·상한 절삭 포함). 일일 브리핑의 24시간 요약이 쓴다. */
+/** 최근 `hours` 시간 전체(문턱 미달·상한 절삭 포함). 미국 브리핑의 24시간 요약과 상태 API 가 쓴다. */
 export function allRecentPulseAlerts(hours: number): PulseAlertRecord[] {
   const since = new Date(Date.now() - hours * 3600_000).toISOString();
   const rows = db()
     .prepare("SELECT * FROM stock_pulse_alerts WHERE created_at >= ? ORDER BY created_at DESC")
     .all(since) as unknown as PulseRow[];
+  return rows.map(rowToPulse);
+}
+
+/** [from, to) 에 기록된 판정 전체를 최신 순으로(문턱 미달·상한 절삭 포함). 국내 브리핑이 쓴다. */
+export function pulseAlertsBetween(from: string, to: string): PulseAlertRecord[] {
+  const rows = db()
+    .prepare("SELECT * FROM stock_pulse_alerts WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC")
+    .all(from, to) as unknown as PulseRow[];
   return rows.map(rowToPulse);
 }
 
