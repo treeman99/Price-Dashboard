@@ -50,6 +50,7 @@ import {
   resolvePulseWindow,
   type PulseWindow,
 } from "./pulse-window.ts";
+import { pulseStamp } from "../../shared/pulse.ts";
 import { getSchedule } from "../scheduler/schedule-store.ts";
 import type {
   PulseAlertRecord,
@@ -565,8 +566,7 @@ function pulseNotesBySymbol(): Map<string, string[]> {
       const sym = r.impact.symbol;
       if (!sym) continue; // 거시·섹터 건은 특정 포지션에 귀속시키지 않는다
       const key = sym.toUpperCase();
-      const at = r.createdAt.slice(11, 16);
-      const line = `[${at}] ${r.impact.headline}${r.status === "sent" ? " (문자 발송됨)" : ""}`;
+      const line = `${pulseStamp(r.createdAt)} ${r.impact.headline}${r.status === "sent" ? " (문자 발송됨)" : ""}`;
       const list = map.get(key) ?? [];
       // 종목당 상한. 하루 16회 × 판정이라 무제한이면 프롬프트가 이 섹션으로만 채워진다.
       if (list.length < 8) list.push(line);
