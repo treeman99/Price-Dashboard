@@ -25,7 +25,7 @@ import type {
 import type { LottoSnapshot } from "@shared/lotto";
 import type { SkillsSnapshot } from "@shared/skills";
 import type { DowntimeEvent, DowntimeView } from "@shared/uptime";
-import type { DailyReportDeliveryFailures, DailyReportListResponse, DailyReportRunView } from "@shared/report";
+import type { DailyReportDeliveryFailures, DailyReportListResponse, DailyReportMailState, DailyReportRunView } from "@shared/report";
 
 /** 보고서 실행 1건 상세(GET /api/report/runs/:id). 옛 실행은 report 가 null 이고 markdown 원문만 있다. */
 export interface DailyReportRunDetail {
@@ -34,6 +34,8 @@ export interface DailyReportRunDetail {
   report: DailyReportRunView | null;
   markdown: string | null;
   delivered: { email?: string; imessage?: string };
+  /** 메일별 발송 상태(뉴스·유튜브 두 통). 2026-12-25 이전 회차에는 없다. */
+  mails?: DailyReportMailState[];
   /** 보내려다 실패한 채널(다시 보내 성공하면 사라진다). 예전 서버 응답에는 없다. */
   deliveryFailures?: DailyReportDeliveryFailures;
 }

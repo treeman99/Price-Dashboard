@@ -20,7 +20,7 @@ import {
 } from "./link-resolutions.ts";
 import { REPORT_MODELS } from "./models.ts";
 import { runDailyReport, type PipelineDeps } from "./pipeline.ts";
-import { buildReportEmailHtml } from "./deliver.ts";
+import { buildReportMail } from "./email.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "link-resolutions-test-"));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -166,11 +166,12 @@ test("지난 실행: 경유 주소를 풀어 link-resolutions.json 에만 쓰고
 });
 
 test("메일: 기사마다 원래 사이트 도메인, 못 푼 경유 주소는 '원래 주소 확인 불가'(아는 도메인 함께)", () => {
-  const html = buildReportEmailHtml(
+  const { html } = buildReportMail(
     reportWith([
       entry({ title: "풀린 기사", url: "https://www.prnewswire.com/apac/pudu.html" }),
       entry({ title: "못 푼 기사", url: `${V}X`, sourceDomain: "bnnbloomberg.ca", secondary: [{ label: "CNN", link: `${V}Y` }] }),
-    ])
+    ]),
+    "news"
   );
   assert.match(html, /prnewswire\.com/);
   assert.match(html, /bnnbloomberg\.ca · 원래 주소 확인 불가/);

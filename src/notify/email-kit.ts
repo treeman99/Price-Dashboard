@@ -4,7 +4,7 @@
 // 카드 상자·굵은 왼쪽 색 테두리·제목 앞 이모지·하드코딩 링크색(#4361ee)은 쓰지 않는다.
 //
 // 메일 클라이언트 제약 때문에 화면 부품(React)을 그대로 쓰지 못한다:
-//  - 스타일은 전부 인라인. 큰 뼈대는 table(role=presentation) — Gmail·Outlook 이 flex/grid 를 무시한다.
+//  - 스타일은 전부 인라인(항목이 많아 Gmail 이 자르는 통합 보고서만 행 스타일을 <style> 클래스로 뺀다). 큰 뼈대는 table(role=presentation) — Gmail·Outlook 이 flex/grid 를 무시한다.
 //  - 투명도(rgba)는 클라이언트마다 다르게 나와서, 잉크·신호색의 옅은 변형은 신문지에 미리 섞은 HEX 로 쓴다.
 //  - 웹폰트는 Apple Mail 에서만 뜬다. Gmail 은 link 를 버리므로 글꼴 목록 뒤쪽(애플 명조·고딕)이 실제 모양이다.
 //
@@ -119,6 +119,8 @@ export function strong(html: string): string {
  * @param meta 제목 아래 회색 한 줄(html). metaLine 으로 만든다.
  * @param body 본문(html).
  * @param footnote 맨 아래 회색 각주(html) — 면책 문구 같은 것.
+ * @param css 되풀이되는 스타일을 줄이려고 head 에 넣는 <style> 내용. 지워지는 환경(전달한 메일 등)이 있으므로
+ *            없어도 읽히는 모양이어야 한다. 지금은 통합 보고서 메일만 쓴다(src/report/email.ts).
  */
 export function emailDocument(o: {
   tab: MailTab;
@@ -127,6 +129,7 @@ export function emailDocument(o: {
   meta?: string;
   body: string;
   footnote?: string;
+  css?: string;
 }): string {
   const tab = TAB_COLOR[o.tab];
   const home = `http://localhost:${config.port}`;
@@ -134,7 +137,7 @@ export function emailDocument(o: {
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
 <link rel="stylesheet" href="${FONT_LINK}">
-<title>${escapeHtml(o.title)}</title></head>
+<title>${escapeHtml(o.title)}</title>${o.css ? `<style>${o.css}</style>` : ""}</head>
 <body style="margin:0;padding:0;background:${PAPER};color:${INK};font-family:${FONT.sans};font-size:15px;line-height:1.55;word-break:keep-all;-webkit-text-size-adjust:100%">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${PAPER}"><tr><td align="center" style="padding:0 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:680px;text-align:left">

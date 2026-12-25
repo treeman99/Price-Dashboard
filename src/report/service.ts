@@ -27,6 +27,7 @@ import {
   SMS_RETRY_DELAYS_MIN,
   type DeliverOptions,
   type DeliveryResult,
+  type MailJournal,
   type ReportChannel,
 } from "./deliver.ts";
 import { reportEntryKey } from "./output.ts";
@@ -39,6 +40,7 @@ import { addReclass } from "../youtube/reclass.ts";
 import { buildBlockMatcher } from "../youtube/blocklist.ts";
 import { buildDismissMatcher } from "../youtube/dismissed.ts";
 import { activeWatched } from "../youtube/watched.ts";
+import { DAILY_REPORT_MAIL_KINDS, DAILY_REPORT_MAIL_LABEL } from "../../shared/report.ts";
 import { isRecommendedChannel } from "../../shared/youtube.ts";
 import type {
   DailyReportAttempt,
@@ -46,6 +48,8 @@ import type {
   DailyReportEntryView,
   DailyReportJson,
   DailyReportListResponse,
+  DailyReportMailKind,
+  DailyReportMailState,
   DailyReportModelOutcome,
   DailyReportRunSummary,
   DailyReportRunView,
@@ -63,6 +67,8 @@ const DELIVERY_PATH = path.join(DATA_DIR, "daily-report-delivery.json");
 /** 보고서 화면의 카테고리 이동 오버레이(실행별·항목별). 학습 기록(*-reclass.json)과 별도로 화면 반영용. */
 const MOVES_PATH = path.join(DATA_DIR, "report-moves.json");
 const DELIVERY_KEEP = 200;
+/** 서비스가 다시 뜰 때, 이 시간 안에 시작한 발송에 못 보낸 메일이 남아 있으면 그것만 이어 보낸다. */
+const MAIL_RESUME_MAX_AGE_MS = 12 * 3_600_000;
 /** 잠금 해제를 확인하는 간격(다른 실행 결과를 이어받을 때). */
 const LOCK_POLL_MS = 20_000;
 /** 실행 ID 형식(수집기 newRunId). 경로 조립 전에 반드시 확인한다. */
@@ -81,7 +87,7 @@ export interface ReportServiceDeps {
   /** 수집기 실행. args 는 수집기 인자(노드·진입 파일 제외). */
   runCollector(args: string[], timeoutMs: number): Promise<CollectorRun>;
   sleep(ms: number): Promise<void>;
-  deliver(r: DailyReportJson, opts?: DeliverOptions): Promise<DeliveryResult>;
+  deliver(r: DailyReportJson, opts?: DeliverOptions, journal?: MailJournal): Promise<DeliveryResult>;
 }
 
 function readJson<T>(file: string): T | null {
@@ -195,7 +201,7 @@ const REAL_DEPS: ReportServiceDeps = {
   now: () => new Date(),
   runCollector: spawnCollector,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  deliver: (r, o) => deliverReport(r, o),
+  deliver: (r, o, j) => deliverReport(r, o, j),
 };
 
 /** stdout 의 마지막 JSON 줄(수집기 결과). */
@@ -234,9 +240,18 @@ function recordAttempt(a: DailyReportAttempt): void {
 /**
  * 실행별 발송 기록(data/daily-report-delivery.json): 보낸 채널 → 보낸 시각, 그리고 2026-12-06 부터 `failed`(보내려다
  * 실패한 채널 → 시각·사유). 같은 채널을 나중에 다시 보내 성공하면 그 채널의 실패는 지운다.
+ * 2026-12-25 부터 메일이 두 통이라 `mailRound` 에 메일별 상태를 함께 적는다. `email` 은 보내야 할 메일을 모두 보낸
+ * 시각이다 — 뜻이 예전과 같아서, mailRound 없이 `email` 만 있는 예전 기록은 그대로 '다 보낸 회차'이고 예전 코드로
+ * 되돌려도 이 파일을 읽을 수 있다.
  */
 interface DeliveryRecord extends Partial<Record<ReportChannel, string>> {
   failed?: DailyReportDeliveryFailures;
+  mailRound?: MailRound;
+}
+/** 한 번의 메일 발송(사용자가 다시 보내면 새로 시작한다). mails: 보낼 메일 → 보낸 시각, 아직이면 null. */
+interface MailRound {
+  startedAt: string;
+  mails: Partial<Record<DailyReportMailKind, string | null>>;
 }
 type DeliveryLedger = Record<string, DeliveryRecord>;
 
@@ -253,28 +268,37 @@ function sentOf(rec: DeliveryRecord | undefined): Partial<Record<ReportChannel, 
   return out;
 }
 
-/** 아직 해결되지 않은 실패(그 채널을 보낸 기록이 없을 때만). 없으면 undefined. */
+/**
+ * 메일별 상태(예전 기록이면 undefined). 이 발송을 시작한 뒤에 `email` 이 적혔으면 다 보낸 것이다 — 되돌린 예전 코드가
+ * 한 통으로 보낸 경우에도 다시 보내지 않게.
+ */
+function mailsOf(rec: DeliveryRecord | undefined): DailyReportMailState[] | undefined {
+  const round = rec?.mailRound;
+  if (!round?.mails) return undefined;
+  const doneAt = rec?.email && rec.email >= round.startedAt ? rec.email : null;
+  return DAILY_REPORT_MAIL_KINDS.filter((k) => k in round.mails).map((kind) => ({ kind, sentAt: round.mails[kind] ?? doneAt }));
+}
+
+/** 시작했지만 아직 못 보낸 메일. */
+function pendingMails(rec: DeliveryRecord | undefined): DailyReportMailKind[] {
+  return (mailsOf(rec) ?? []).filter((m) => !m.sentAt).map((m) => m.kind);
+}
+
+/** 아직 해결되지 않은 실패(그 채널을 보낸 기록이 없거나, 다시 보내던 메일이 남았을 때만). 없으면 undefined. */
 function failuresOf(rec: DeliveryRecord | undefined): DailyReportDeliveryFailures | undefined {
   const out: DailyReportDeliveryFailures = {};
   for (const c of CHANNELS) {
     const f = rec?.failed?.[c];
-    if (f && !rec?.[c]) out[c] = f;
+    if (f && (!rec?.[c] || (c === "email" && pendingMails(rec).length))) out[c] = f;
   }
   return Object.keys(out).length ? out : undefined;
 }
 
-function noteDelivered(runId: string, d: Pick<DeliveryResult, "sent"> & { failed?: DeliveryResult["failed"] }, now = new Date()): void {
-  const failed = d.failed ?? {};
-  if (!Object.keys(d.sent).length && !Object.keys(failed).length) return;
+/** 한 실행의 발송 기록을 고쳐 바로 저장한다. */
+function updateDelivery(runId: string, change: (rec: DeliveryRecord) => void): void {
   const all = readDelivery();
-  const rec: DeliveryRecord = { ...all[runId], ...d.sent };
-  const failures: DailyReportDeliveryFailures = { ...rec.failed };
-  for (const c of CHANNELS) {
-    if (d.sent[c]) delete failures[c];
-    else if (failed[c]) failures[c] = { at: now.toISOString(), reason: failed[c]!.slice(0, 500) };
-  }
-  if (Object.keys(failures).length) rec.failed = failures;
-  else delete rec.failed;
+  const rec: DeliveryRecord = { ...all[runId] };
+  change(rec);
   all[runId] = rec;
   const keep = Object.keys(all).sort().slice(-DELIVERY_KEEP);
   try {
@@ -282,6 +306,51 @@ function noteDelivered(runId: string, d: Pick<DeliveryResult, "sent"> & { failed
   } catch (e) {
     log.warn(`보고서 발송 기록 저장 실패: ${(e as Error).message}`);
   }
+}
+
+function noteDelivered(runId: string, d: Pick<DeliveryResult, "sent"> & { failed?: DeliveryResult["failed"] }, now = new Date()): void {
+  const failed = d.failed ?? {};
+  if (!Object.keys(d.sent).length && !Object.keys(failed).length) return;
+  updateDelivery(runId, (rec) => {
+    Object.assign(rec, d.sent);
+    const failures: DailyReportDeliveryFailures = { ...rec.failed };
+    for (const c of CHANNELS) {
+      if (d.sent[c]) delete failures[c];
+      else if (failed[c]) failures[c] = { at: now.toISOString(), reason: failed[c]!.slice(0, 500) };
+    }
+    if (Object.keys(failures).length) rec.failed = failures;
+    else delete rec.failed;
+  });
+}
+
+/** 지금 메일을 보내는 중인 실행 — 자동 재시도와 화면의 '메일로 보내기'가 겹쳐 같은 메일이 두 번 나가지 않게 한다. */
+const mailBusy = new Set<string>();
+
+/** 이 실행의 메일별 발송 기록. 못 보낸 메일이 남아 있으면 그것만, 아니면(처음이거나 다 보낸 뒤) 모두 보내게 한다. */
+function mailJournal(runId: string): MailJournal {
+  return {
+    begin(kinds) {
+      if (mailBusy.has(runId)) return null;
+      mailBusy.add(runId);
+      const left = pendingMails(readDelivery()[runId]);
+      if (left.length) return left;
+      updateDelivery(runId, (rec) => {
+        rec.mailRound = { startedAt: new Date().toISOString(), mails: Object.fromEntries(kinds.map((k) => [k, null])) };
+      });
+      return kinds;
+    },
+    sent(kind, at) {
+      updateDelivery(runId, (rec) => {
+        if (!rec.mailRound) return;
+        rec.mailRound = { ...rec.mailRound, mails: { ...rec.mailRound.mails, [kind]: at } };
+        // 마지막 메일이면 여기서 바로 완료로 적는다 — 뒤이은 기록 전에 꺼져도 다시 보내지 않는다.
+        if (!pendingMails(rec).length) rec.email = at;
+      });
+    },
+    end() {
+      mailBusy.delete(runId);
+    },
+  };
 }
 
 /**
@@ -384,14 +453,15 @@ async function finishRun(
   // 발송 — 같은 실행은 한 번만(이어받은 실행 포함). 실패만 기록된 실행(보낸 채널 없음)은 예전처럼 '안 보낸 실행'이다.
   if (!Object.keys(sentOf(readDelivery()[runId])).length) {
     if (shouldAutoDeliver(report, getReportLastAttempt())) {
-      const d = await deps.deliver(report, { smsAutoRetry: true });
-      if (d.smsRetryable && d.failed.imessage) {
-        noteDelivered(runId, {
-          sent: d.sent,
-          failed: { ...d.failed, imessage: `${d.failed.imessage} (${smsRetryScheduleText()} 자동 재시도 예정)` },
-        });
-        startSmsRetries(runId, deps);
-      } else noteDelivered(runId, d);
+      const d = await deps.deliver(report, { smsAutoRetry: true }, mailJournal(runId));
+      const retrySms = !!(d.smsRetryable && d.failed.imessage);
+      const planned = (reason: string) => `${reason} (${smsRetryScheduleText()} 자동 재시도 예정)`;
+      const failed = { ...d.failed };
+      if (retrySms) failed.imessage = planned(d.failed.imessage!);
+      if (d.failed.email) failed.email = planned(d.failed.email);
+      noteDelivered(runId, { sent: d.sent, failed });
+      if (retrySms) startRetries("문자", runId, smsRetryLoop(runId, deps));
+      if (d.failed.email) startRetries("메일", runId, mailRetryLoop(runId, deps));
     } else {
       log.info(`통합 보고서 발송 생략 [${runId}] — ${report.ok ? "새 항목 없음" : "연속 실패(첫 회만 알림)"}`);
     }
@@ -416,13 +486,13 @@ async function finishRun(
 // 문자 스위치를 껐으면 멈춘다. 성공하면 실패 표시가 지워지고, 끝까지 실패하면 마지막 사유가 남는다(메일 안내는 이미 나갔다).
 // 서비스가 재시작되면 남은 재시도는 사라진다(실패 표시는 남아 [문자로 보내기]로 보낼 수 있다).
 
-const smsRetries = new Set<Promise<void>>();
+const retries = new Set<Promise<void>>();
 
-function startSmsRetries(runId: string, deps: ReportServiceDeps): void {
-  const p: Promise<void> = smsRetryLoop(runId, deps)
-    .catch((e) => log.warn(`보고서 문자 자동 재시도 예외 [${runId}]: ${(e as Error).message}`))
-    .finally(() => smsRetries.delete(p));
-  smsRetries.add(p);
+function startRetries(label: string, runId: string, loop: Promise<void>): void {
+  const p: Promise<void> = loop
+    .catch((e) => log.warn(`보고서 ${label} 자동 재시도 예외 [${runId}]: ${(e as Error).message}`))
+    .finally(() => retries.delete(p));
+  retries.add(p);
 }
 
 async function smsRetryLoop(runId: string, deps: ReportServiceDeps): Promise<void> {
@@ -456,9 +526,63 @@ async function smsRetryLoop(runId: string, deps: ReportServiceDeps): Promise<voi
   }
 }
 
-/** 테스트 전용 — 진행 중인 문자 자동 재시도가 모두 끝날 때까지 기다린다. */
-export async function __waitSmsRetriesForTest(): Promise<void> {
-  while (smsRetries.size) await Promise.all([...smsRetries]);
+// ── 메일 자동 재시도·이어 보내기(2026-12-25) ──────────────────────────────────────────────
+//
+// 한 회차가 메일 두 통이라 한 통만 실패할 수 있다. 못 보낸 메일만 문자와 같은 간격으로 다시 보내고, 두 메일 사이나 재시도를
+// 기다리는 중에 서비스가 꺼졌으면 다시 뜰 때 이어 보낸다. 무엇을 보냈는지는 발송 기록(mailRound)만 보고 판단하므로 이미 보낸
+// 메일은 다시 나가지 않고, mailRound 가 없는 예전 기록은 건드리지 않는다. 그사이 사용자가 보냈거나 메일 스위치를 껐으면 멈춘다.
+
+const mailNames = (kinds: DailyReportMailKind[]) => kinds.map((k) => DAILY_REPORT_MAIL_LABEL[k]).join("·");
+
+async function mailRetryLoop(runId: string, deps: ReportServiceDeps): Promise<void> {
+  const delays = SMS_RETRY_DELAYS_MIN;
+  log.info(`보고서 메일 자동 재시도 예약 [${runId}] — ${smsRetryScheduleText()}`);
+  for (let i = 0; i < delays.length; i++) {
+    await deps.sleep(delays[i] * 60_000);
+    const n = `${i + 1}/${delays.length}`;
+    const left = pendingMails(readDelivery()[runId]);
+    if (!left.length || !reportChannels().email.enabled) {
+      log.info(`보고서 메일 자동 재시도 ${n} 생략 [${runId}] — ${left.length ? "보고서 탭 메일 알림이 꺼졌습니다" : "남은 메일이 없습니다"}`);
+      return;
+    }
+    const report = readRunReport(runId);
+    if (!report) return;
+    const d = await deps.deliver(report, { only: ["email"] }, mailJournal(runId));
+    if (d.sent.email) {
+      noteDelivered(runId, d);
+      log.info(`보고서 메일 자동 재시도 ${n} 성공 [${runId}] — ${mailNames(left)}`);
+      return;
+    }
+    const next =
+      i === delays.length - 1 ? "더 시도하지 않음 — 보고서 탭 [메일로 보내기]로 다시 보낼 수 있습니다" : `${delays[i + 1]}분 뒤 다시 시도`;
+    if (d.failed.email) noteDelivered(runId, { sent: {}, failed: { email: `${d.failed.email} (자동 재시도 ${n} 실패, ${next})` } });
+    log.warn(`보고서 메일 자동 재시도 ${n} 실패 [${runId}]: ${d.failed.email ?? d.skipped.email ?? "알 수 없음"} — ${next}`);
+  }
+}
+
+/** 서비스가 뜰 때 한 번 — 끝내지 못한 메일 발송이 있으면 못 보낸 메일만 이어 보낸다. throw 하지 않는다. */
+export async function resumePendingMails(deps: ReportServiceDeps = REAL_DEPS): Promise<void> {
+  try {
+    for (const [runId, rec] of Object.entries(readDelivery())) {
+      const left = pendingMails(rec);
+      if (!isValidRunId(runId) || !left.length) continue;
+      const age = deps.now().getTime() - Date.parse(rec.mailRound!.startedAt);
+      if (!(age <= MAIL_RESUME_MAX_AGE_MS) || !reportChannels().email.enabled) continue;
+      const report = readRunReport(runId);
+      if (!report) continue;
+      log.info(`보고서 메일 이어 보내기 [${runId}] — 못 보낸 메일: ${mailNames(left)}`);
+      const d = await deps.deliver(report, { only: ["email"] }, mailJournal(runId));
+      noteDelivered(runId, d);
+      if (d.failed.email) startRetries("메일", runId, mailRetryLoop(runId, deps));
+    }
+  } catch (e) {
+    log.warn(`보고서 메일 이어 보내기 예외: ${(e as Error).message}`);
+  }
+}
+
+/** 테스트 전용 — 진행 중인 문자·메일 자동 재시도가 모두 끝날 때까지 기다린다. */
+export async function __waitRetriesForTest(): Promise<void> {
+  while (retries.size) await Promise.all([...retries]);
 }
 
 async function execute(trigger: ReportTrigger, startedAt: string, deps: ReportServiceDeps): Promise<DailyReportAttempt> {
@@ -573,6 +697,7 @@ function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSumma
   const dir = path.join(runsDir(), runId);
   const r = readJson<DailyReportJson>(path.join(dir, "report.json"));
   const delivered = sentOf(delivery[runId]);
+  const mails = mailsOf(delivery[runId]);
   const deliveryFailures = failuresOf(delivery[runId]);
   if (r) {
     return {
@@ -587,6 +712,7 @@ function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSumma
       counts: r.counts,
       highlights: r.highlights.slice(0, 3),
       delivered,
+      mails,
       deliveryFailures,
     };
   }
@@ -605,6 +731,7 @@ function summaryOf(runId: string, delivery: DeliveryLedger): DailyReportRunSumma
     counts: s.counts,
     highlights: [],
     delivered,
+    mails,
     deliveryFailures,
   };
 }
@@ -721,6 +848,7 @@ export function getReportRun(
   report: DailyReportRunView | null;
   markdown: string | null;
   delivered: Partial<Record<ReportChannel, string>>;
+  mails?: DailyReportMailState[];
   deliveryFailures?: DailyReportDeliveryFailures;
 } | null {
   if (!isValidRunId(runId)) return null;
@@ -742,6 +870,7 @@ export function getReportRun(
     report: report ? buildRunView(report, readMoves()[runId]) : null,
     markdown,
     delivered: sentOf(rec),
+    mails: mailsOf(rec),
     deliveryFailures: failuresOf(rec),
   };
 }
@@ -786,17 +915,18 @@ export function moveReportEntry(runId: string, key: string, toKey: string, now =
 
 /**
  * 사용자가 화면에서 누른 '보내기' — 탭 스위치와 무관하게 고른 채널로 그 실행의 보고서를 보낸다(자격은 필요).
- * 시험 발송도 이 경로다.
+ * 시험 발송도 이 경로다. 메일은 두 통 가운데 못 보낸 것이 남아 있으면 그것만, 다 보낸 회차면 두 통을 다시 보낸다.
  */
 export async function sendReportRun(
   runId: string,
   channels: ReportChannel[],
-  deliver: (r: DailyReportJson, only: ReportChannel[]) => Promise<DeliveryResult> = (r, only) => deliverReport(r, { only })
+  deliver: (r: DailyReportJson, only: ReportChannel[], journal: MailJournal) => Promise<DeliveryResult> = (r, only, journal) =>
+    deliverReport(r, { only }, journal)
 ): Promise<DeliveryResult | null> {
   if (!isValidRunId(runId)) return null;
   const report = readRunReport(runId);
   if (!report) return null;
-  const d = await deliver(report, channels);
+  const d = await deliver(report, channels, mailJournal(runId));
   noteDelivered(runId, d);
   return d;
 }

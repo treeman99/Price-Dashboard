@@ -16,7 +16,7 @@ import { escapeHtml } from "./html.ts";
 import { buildEventsEmailHtml } from "./events-email.ts";
 import { buildSkillsEmailHtml } from "./skills-email.ts";
 import { buildStockEmailParts } from "./stock-email.ts";
-import { buildReportEmailHtml } from "../report/deliver.ts";
+import { buildReportMail } from "../report/email.ts";
 import {
   SKILLS_CYCLE_LABEL_FIXTURE,
   STOCK_KR_PINNED,
@@ -110,7 +110,8 @@ function render(bad: boolean): Mail[] {
     { name: "stock", html: buildStockEmailParts(pick(stockKrFixture, badStock), STOCK_KR_PINNED).html },
     { name: "stock-closed", html: buildStockEmailParts(pick(stockKrClosedFixture, badStock), STOCK_KR_PINNED).html },
     // 통합 보고서 — 메일에는 섬네일(img)이 없다(화면 전용). 글자 규칙(넘침·끊기)만 검사된다.
-    { name: "report", html: buildReportEmailHtml(pick(reportFixture, badReport)) },
+    { name: "report", html: buildReportMail(pick(reportFixture, badReport), "news").html },
+    { name: "report-youtube", html: buildReportMail(pick(reportFixture, badReport), "youtube").html },
   ].map((m) => ({ ...m, name: bad ? `${m.name}(나쁜 데이터)` : m.name }));
 }
 
@@ -187,7 +188,7 @@ test("규칙 T-a: 모든 <img> 는 width·height 속성 + 같은 높이의 heigh
 
 // ── T-b 금지 CSS ──────────────────────────────────────────────────────────────
 
-test("규칙 T-b: 높이를 부모·뷰포트·비동기 자원에 묶는 CSS 와 <style>·<script> 를 쓰지 않는다", () => {
+test("규칙 T-b: 높이를 부모·뷰포트·비동기 자원에 묶는 CSS 와 <script> 를 쓰지 않는다. <style> 은 통합 보고서만", () => {
   const banned: [string, RegExp][] = [
     ["vh 단위", /\d(\.\d+)?vh\b/],
     ["% 높이", /(?<![-\w])height:\s*\d+(\.\d+)?%|\sheight="\d+%"/],
@@ -196,12 +197,19 @@ test("규칙 T-b: 높이를 부모·뷰포트·비동기 자원에 묶는 CSS �
     ["overflow:auto|scroll", /overflow(-[xy])?\s*:\s*(auto|scroll)/],
     ["background-image", /background-image/],
     ["url(", /url\(/],
-    ["<style", /<style\b/i],
     ["<script", /<script\b/i],
     ["@font-face", /@font-face/],
   ];
   for (const m of MAILS) {
     for (const [label, re] of banned) assert.doesNotMatch(m.html, re, `${m.name}: ${label}`);
+    // <style> 은 크기를 줄여야 하는 통합 보고서만, head 에 한 번(2026-12-25). 위 금지 CSS 는 그 안에도 똑같이 적용된다.
+    const styles = m.html.match(/<style\b[^>]*>[^<]*<\/style>/gi) ?? [];
+    assert.equal((m.html.match(/<style\b/gi) ?? []).length, m.name.startsWith("report") ? 1 : 0, `${m.name}: <style> 개수`);
+    assert.equal(styles.length, m.name.startsWith("report") ? 1 : 0, `${m.name}: <style> 모양`);
+    if (styles.length) {
+      assert.ok(m.html.indexOf("<style") < m.html.indexOf("</head>"), `${m.name}: <style> 은 head 안`);
+      assert.ok((styles[0] ?? "").length < 16_384, `${m.name}: Gmail <style> 한도`);
+    }
   }
 });
 

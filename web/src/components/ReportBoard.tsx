@@ -6,8 +6,10 @@ import { youtubeId } from "@shared/youtube-thumb";
 import {
   compactModelLabel,
   DAILY_REPORT_OUTCOME_LABEL,
+  DAILY_REPORT_MAIL_LABEL,
   type DailyReportDeliveryFailures,
   type DailyReportListResponse,
+  type DailyReportMailState,
   type DailyReportModelOutcome,
   type DailyReportRunSummary,
   type DailyReportRunView,
@@ -101,6 +103,18 @@ function failureLines(f: DailyReportDeliveryFailures | undefined): string[] {
   });
 }
 
+/** 못 보낸 메일이 남았을 때 그 이름('유튜브' 등). 다 보냈거나 메일별 기록이 없는 예전 회차면 빈 문자열. */
+function unsentMails(mails: DailyReportMailState[] | undefined): string {
+  return (mails ?? []).filter((m) => !m.sentAt).map((m) => DAILY_REPORT_MAIL_LABEL[m.kind]).join("·");
+}
+
+/** '뉴스 메일 보냄 09:05 · 유튜브 메일 못 보냄' — 메일별 기록이 없는 예전 회차는 '메일 보냄 09:05'. */
+function mailStatus(d: { delivered: { email?: string }; mails?: DailyReportMailState[] }): string {
+  if (d.mails?.length)
+    return d.mails.map((m) => `${DAILY_REPORT_MAIL_LABEL[m.kind]} 메일 ${m.sentAt ? `보냄 ${when(m.sentAt)}` : "못 보냄"}`).join(" · ");
+  return d.delivered.email ? `메일 보냄 ${when(d.delivered.email)}` : "";
+}
+
 /** 실행 목록 1행. */
 function RunRow({ run, selected, onSelect }: { run: DailyReportRunSummary; selected: boolean; onSelect: () => void }) {
   const t = runTone(run);
@@ -119,10 +133,14 @@ function RunRow({ run, selected, onSelect }: { run: DailyReportRunSummary; selec
           <span className="num text-[14px] font-semibold">{when(run.startedAt)}</span>
           <StatusTag tone={t.tone}>{t.label}</StatusTag>
           <span className="text-[12px] text-muted-foreground">{TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
-          {run.delivered.email && <Mail aria-label="메일 보냄" className="h-3.5 w-3.5 text-muted-foreground" />}
-          {run.deliveryFailures?.email && (
+          {run.delivered.email && (
+            <Mail aria-label="메일 보냄" className="h-3.5 w-3.5 text-muted-foreground">
+              <title>{mailStatus(run)}</title>
+            </Mail>
+          )}
+          {(run.deliveryFailures?.email || unsentMails(run.mails)) && (
             <MailWarning aria-label="메일 발송 실패" className="h-3.5 w-3.5 text-tone-warn">
-              <title>{failureLines({ email: run.deliveryFailures.email })[0]}</title>
+              <title>{failureLines({ email: run.deliveryFailures?.email })[0] ?? mailStatus(run)}</title>
             </MailWarning>
           )}
           {run.delivered.imessage && <MessageSquare aria-label="문자 보냄" className="h-3.5 w-3.5 text-muted-foreground" />}
@@ -182,6 +200,7 @@ function ReportDetail({
   const [msg, setMsg] = useState<{ tone: "success" | "error" | "warn"; text: string } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const r = detail.report;
+  const unsent = unsentMails(detail.mails);
   // '지난번 본 뒤 신규' — 숨긴 항목은 빼고 항목 키로 센다(lib/feed.ts).
   const isNew = useNewMarks("report", r ? reportVisibleItems(r).map(reportItemId) : null);
   const hiddenCount = r ? [...r.news, ...r.youtube].flatMap((s) => s.items).filter(isHiddenEntry).length : 0;
@@ -197,7 +216,11 @@ function ReportDetail({
 
   async function send(ch: "email" | "imessage") {
     const label = ch === "email" ? "메일" : "문자";
-    if (!confirm(`이 보고서를 지금 ${label}로 보낼까요?`)) return;
+    const question =
+      ch === "email" && unsent
+        ? `아직 못 보낸 ${unsent} 메일을 지금 보낼까요?`
+        : `이 보고서를 지금 ${label}로 보낼까요?${ch === "email" ? " 뉴스와 유튜브를 나눠 보냅니다." : ""}`;
+    if (!confirm(question)) return;
     setSending(ch);
     setMsg(null);
     try {
@@ -239,7 +262,7 @@ function ReportDetail({
             variant="outline"
             size="sm"
             disabled={!!sending || !channels?.email.ready}
-            title={channels?.email.ready ? "이 보고서를 지금 메일로 보냅니다" : (channels?.email.problem ?? "")}
+            title={channels?.email.ready ? (unsent ? `아직 못 보낸 ${unsent} 메일을 보냅니다` : "이 보고서를 지금 메일로 보냅니다(뉴스·유튜브 두 통)") : (channels?.email.problem ?? "")}
             onClick={() => void send("email")}
           >
             {sending === "email" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} 메일로 보내기
@@ -258,7 +281,7 @@ function ReportDetail({
       <p className="num mt-1.5 text-[13px] text-muted-foreground">
         보고 {when(r.startedAt)} · {TRIGGER_LABEL[r.trigger] ?? r.trigger} · 실행 ID {r.runId}
         {r.editor.label ? ` · 편집 ${r.editor.label}` : ""}
-        {detail.delivered.email ? ` · 메일 보냄 ${when(detail.delivered.email)}` : ""}
+        {mailStatus(detail) ? ` · ${mailStatus(detail)}` : ""}
         {detail.delivered.imessage ? ` · 문자 보냄 ${when(detail.delivered.imessage)}` : ""}
       </p>
       {failureLines(detail.deliveryFailures).length > 0 && (
