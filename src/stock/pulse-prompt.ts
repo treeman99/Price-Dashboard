@@ -19,6 +19,9 @@ import type {
  * 이 모듈의 판정 규칙이 곧 문자로 나가는 내용이라, 테스트로 못박을 수 있어야 한다.
  */
 
+/** 투자 권유 표현을 걷어 내고 나니 남는 문장이 없을 때 대신 넣는 문구. */
+export const PULSE_REDACTED = "(투자 권유 표현이 포함되어 해당 서술을 제외했습니다.)";
+
 /** 정규화를 통과한 판정 + 지문. 원장에 넣기 직전 형태. */
 export interface NormalizedImpact {
   impact: PulseImpact;
@@ -206,7 +209,7 @@ export function normalizeImpact(
         .split(/(?<=[.!?。])\s+|\n+/)
         .filter((s) => !findActionPhrases(s).length)
         .join(" ")
-        .trim() || "(투자 권유 표현이 포함되어 해당 서술을 제외했습니다.)"
+        .trim() || PULSE_REDACTED
     );
   };
 

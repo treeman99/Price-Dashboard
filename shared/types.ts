@@ -816,6 +816,26 @@ export interface StockSnapshot {
   positions?: StockPositionReview[];
   /** 포지션 점검의 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 지난 24시간이다. */
   pulseSince?: string;
+  /** 이번 뉴스에 실리지 않은 거시·섹터 펄스(국내만, src/stock/unreported-pulses.ts). 실을 것이 없거나 예전 스냅샷이면 키가 없다. */
+  unreportedPulses?: UnreportedPulses;
+}
+
+export interface UnreportedPulses {
+  items: UnreportedPulse[];
+  /** 자리가 없어 싣지 못한 건수. */
+  more: number;
+}
+
+/** 뉴스에는 없지만 펄스가 잡은 소식 1건. 전부 펄스 원장에 저장된 문구다(새로 쓰지 않는다). */
+export interface UnreportedPulse {
+  headline: string;
+  /** 펄스가 잡은 한국 시각. "HH:mm", 브리핑 날짜와 다른 날이면 "MM-DD HH:mm". */
+  at: string;
+  /** 한 줄 설명. 쓸 문장이 없으면 빈 문자열. */
+  summary: string;
+  source: string;
+  /** 원래 기사 주소. 확인된 주소가 없으면 null. */
+  link: string | null;
 }
 
 // ── 보유 종목 (한국장·미국장과 별도 탭) ──

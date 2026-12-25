@@ -797,6 +797,27 @@ export const stockKrFixture: StockSnapshot = {
   disclaimer: DISCLAIMER,
   notes: "(예시) NAVER 시세 조회가 실패해 해당 종목은 서술만 실었습니다.",
   positions: positionsKr,
+  // 링크 있음 · 어제 것(날짜 표시) · 링크와 설명 없음 + 자리가 없어 줄인 건수.
+  unreportedPulses: {
+    items: [
+      {
+        headline: "예시국 정부, 가상 광물 수출 허가제 도입 검토…시행 시기 미정",
+        at: "14:01",
+        summary: "예시국 정부가 가상 광물 수출에 허가제를 도입하는 방안을 검토하고 있다고 가상통신이 전했다.",
+        source: "가상통신",
+        link: "https://example.com/pulse/minerals",
+      },
+      {
+        headline: "예시 중앙은행 총재 \"추가 인상 가능성 열려 있다\"",
+        at: `${dayOffset(-1).slice(5)} 23:01`,
+        summary: "예시 중앙은행 총재가 강연에서 물가가 다시 오르면 금리를 더 올릴 수 있다고 말했다.",
+        source: "예시경제",
+        link: "https://example.com/pulse/rate",
+      },
+      { headline: "가상 해협 통항 일부 재개", at: "09:01", summary: "", source: "예시일보", link: null },
+    ],
+    more: 2,
+  },
 };
 
 /** 차트를 붙일 고정(pinned) 종목 — 원장 대신 픽스처에서 정한다(DB 를 읽지 않는다). */

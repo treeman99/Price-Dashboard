@@ -50,6 +50,7 @@ import {
   resolvePulseWindow,
   type PulseWindow,
 } from "./pulse-window.ts";
+import { pickUnreportedPulses } from "./unreported-pulses.ts";
 import { getSchedule } from "../scheduler/schedule-store.ts";
 import type {
   PulseAlertRecord,
@@ -586,7 +587,7 @@ function pulseNotesBySymbol(): Map<string, string[]> {
 function krPulseNotes(
   date: string,
   slot: string
-): { notes: Map<string, string[]>; macro: string[]; window: PulseWindow | null } {
+): { notes: Map<string, string[]>; macro: string[]; macroPulses: PulseAlertRecord[]; window: PulseWindow | null } {
   const notes = new Map<string, string[]>();
   try {
     const window = resolvePulseWindow("kr", date, slot);
@@ -603,10 +604,29 @@ function krPulseNotes(
       `증시 펄스 구간 [kr] ${date} 슬롯 ${slot} — ${window.from} ~ ${window.to} (근거 ${window.basis}), ` +
         `종목 펄스 ${[...bySymbol.values()].reduce((n, l) => n + l.length, 0)}건${counts ? ` (${counts})` : ""}, 거시·섹터 ${macro.length}건`
     );
-    return { notes, macro: pulseNoteLines(macro, MACRO_PULSE_NOTES), window };
+    return { notes, macro: pulseNoteLines(macro, MACRO_PULSE_NOTES), macroPulses: macro, window };
   } catch (e) {
     log.warn(`펄스 원장 조회 실패 [kr] (포지션 섹션은 취합 요약 없이 진행): ${(e as Error).message}`);
-    return { notes: new Map(), macro: [], window: null };
+    return { notes: new Map(), macro: [], macroPulses: [], window: null };
+  }
+}
+
+/**
+ * '뉴스에 없는 거시 펄스' 칸을 붙인다(국내만). 실을 것이 없으면 스냅샷을 그대로 돌려준다.
+ * 덧붙이는 칸이라 여기서 난 오류로 브리핑과 메일을 막지 않는다.
+ */
+function withUnreportedPulses(s: StockSnapshot, macro: PulseAlertRecord[]): StockSnapshot {
+  if (s.source !== "llm" || !macro.length) return s;
+  try {
+    const picked = pickUnreportedPulses(macro, s.news, s.date);
+    log.info(
+      `증시 뉴스에 없는 거시 펄스 [${s.market}] ${s.date} 슬롯 ${s.slot} — 읽은 ${macro.length}건 중 ` +
+        (picked ? `${picked.items.length}건 표시, 외 ${picked.more}건: ${picked.items.map((p) => p.headline).join(" / ")}` : "표시할 것 없음")
+    );
+    return picked ? { ...s, unreportedPulses: picked } : s;
+  } catch (e) {
+    log.warn(`뉴스에 없는 거시 펄스 칸 생략 [${s.market}]: ${(e as Error).message}`);
+    return s;
   }
 }
 
@@ -817,7 +837,10 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     // ── 4. 검증: watchlist 시세 사후 조회 ──
     const verified =
       curated.source === "llm" ? await verifyWatchlist(curated.watchlist, market) : null;
-    const snapshot: StockSnapshot = verified ? { ...curated, watchlist: verified.items } : curated;
+    const snapshot = withUnreportedPulses(
+      verified ? { ...curated, watchlist: verified.items } : curated,
+      krPulse?.macroPulses ?? []
+    );
 
     // ── 4-b. 시세 인프라 전면 장애 판정 ──
     // 드롭 정책 전환의 부작용 차단선이다. 네이버가 죽으면 지수는 빈 배열이 되고 등록 종목
