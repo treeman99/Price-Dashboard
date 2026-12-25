@@ -19,7 +19,7 @@ import {
   saveStockBriefing,
 } from "../db/repo.ts";
 import { MANUAL_SLOT } from "./notify-ledger.ts";
-import { isSimilarIssue, pulseTimeLabel, severityRank } from "../../shared/pulse.ts";
+import { isSimilarIssue, pulseStamp, pulseTimeLabel, severityRank } from "../../shared/pulse.ts";
 import type { PulseAlertRecord, StockMarket } from "../../shared/types.ts";
 
 /**
@@ -137,7 +137,7 @@ function groupSameIssue(newestFirst: PulseAlertRecord[]): PulseGroup[] {
  */
 export function pulseNoteLines(newestFirst: PulseAlertRecord[], cap: number): string[] {
   const line = (r: PulseAlertRecord) =>
-    `[${pulseTimeLabel(r.createdAt)}] ${r.impact.headline}${r.status === "sent" ? " (문자 발송됨)" : ""}`;
+    `${pulseStamp(r.createdAt)} ${r.impact.headline}${r.status === "sent" ? " (문자 발송됨)" : ""}`;
   if (newestFirst.length <= cap) return newestFirst.map(line);
 
   const groups = groupSameIssue(newestFirst);
