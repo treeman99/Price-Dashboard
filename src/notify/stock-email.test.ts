@@ -563,3 +563,28 @@ test("buildStockEmailParts: 차트 이미지는 테두리·둥근 모서리 없�
   // 깨짐 상태(540×540 상자)까지 200px 에 가두는 고정 높이 래퍼가 img 바로 바깥에 있어야 한다.
   assert.match(html, /<div style="height:200px;overflow:hidden;[^"]*"><img src="cid:chart_kr_005930@dailystock"/);
 });
+
+// ── 뉴스에 없는 거시 펄스 ──
+
+const PULSE = { headline: "예시국 <광물> 허가제 검토", at: "12-22 23:01", summary: "허가제를 검토한다.", source: "가상통신", link: "https://example.com/p" };
+
+test("뉴스에 없는 거시 펄스: 뉴스 다음에 시각·설명·링크와 남은 건수를 싣는다", () => {
+  const html = buildStockEmailHtml(snapshot({ pulseSince: "2026-12-22T08:00:00.000Z", unreportedPulses: { items: [PULSE], more: 2 } }));
+  assert.deepEqual(headings(html).slice(0, 3), ["24시간 뉴스 브리핑", "뉴스에 없는 거시 펄스", "지수"]);
+  for (const x of ["예시국 &lt;광물&gt; 허가제 검토", "12-22 23:01", "허가제를 검토한다.", "가상통신", 'href="https://example.com/p"', "이번 뉴스에는 실리지 않은", "2건 더 있습니다"])
+    assert.ok(html.includes(x), x);
+});
+
+test("뉴스에 없는 거시 펄스: 링크가 없거나 위험하면 링크만 뺀다", () => {
+  for (const link of [null, "javascript:alert(1)"]) {
+    const html = buildStockEmailHtml(snapshot({ news: [], unreportedPulses: { items: [{ ...PULSE, link }], more: 0 } }));
+    assert.ok(html.includes("허가제 검토"));
+    assert.ok(!html.includes("원문 보기") && !html.includes("javascript:") && !html.includes("더 있습니다"));
+  }
+});
+
+test("뉴스에 없는 거시 펄스: 예전 저장 파일(키 없음)과 빈 목록은 칸 없이 똑같이 그린다", () => {
+  const old = buildStockEmailHtml(snapshot());
+  assert.ok(!old.includes("뉴스에 없는 거시 펄스"));
+  assert.equal(buildStockEmailHtml(snapshot({ unreportedPulses: { items: [], more: 0 } })), old);
+});

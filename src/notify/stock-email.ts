@@ -41,7 +41,12 @@ import {
   foreignSectionTitle,
 } from "../../shared/stock.ts";
 import { formatPnlPct, horizonLabel, pnlTone } from "../../shared/holdings.ts";
-import { pulsePeriodLabel } from "../../shared/pulse.ts";
+import {
+  UNREPORTED_PULSE_TITLE,
+  pulsePeriodLabel,
+  unreportedPulseMore,
+  unreportedPulseNote,
+} from "../../shared/pulse.ts";
 import type {
   StockAnalysis,
   StockIndex,
@@ -207,6 +212,32 @@ function newsSection(items: StockNewsItem[]): string {
       return subHeader(bucket, { count: list.length }) + rows;
     })
     .join("");
+}
+
+/** 뉴스에 실리지 않은 거시·섹터 펄스(국내만). 없으면 섹션 자체를 그리지 않는다. */
+function unreportedPulseSection(s: StockSnapshot): string {
+  const items = s.unreportedPulses?.items ?? [];
+  if (!items.length) return "";
+  const more = s.unreportedPulses?.more ?? 0;
+  const rows = items.map((p) => {
+    const href = safeHref(p.link);
+    return articleRow({
+      title: p.headline,
+      href,
+      meta: metaLine([
+        `<span style="font-family:${FONT.mono}">${escapeHtml(p.at)}</span> 펄스`,
+        p.source && breakLongRuns(escapeHtml(p.source)),
+      ]),
+      summary: p.summary ? breakLongRuns(escapeHtml(p.summary)) : undefined,
+      after: href ? textLink(href, "원문 보기") : undefined,
+    });
+  });
+  return (
+    sectionHeader({ title: UNREPORTED_PULSE_TITLE, accent: TAB_COLOR.stock, count: items.length + more }) +
+    notice(escapeHtml(unreportedPulseNote(s.pulseSince)), "muted") +
+    rows.join("") +
+    (more ? `<p style="margin:12px 0 0;font-size:13px;color:${MUTED}">${escapeHtml(unreportedPulseMore(more))}</p>` : "")
+  );
 }
 
 /** 정규장 종가를 확인하지 못한 시세에만 붙는 안내 줄. 평소에는 빈 문자열이라 메일이 그대로다. */
@@ -375,6 +406,7 @@ export function buildStockEmailHtml(s: StockSnapshot, chartSymbols?: ReadonlySet
     positions,
     sectionHeader({ title: "24시간 뉴스 브리핑", accent, count: s.news.length || null, first: !positions }),
     newsSection(s.news),
+    unreportedPulseSection(s),
     sectionHeader({ title: "지수", accent, count: s.indices.length || null }),
     indices,
     sectionHeader({ title: "등록 종목", accent, count: s.analyses.length || null }),

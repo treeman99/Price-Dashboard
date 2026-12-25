@@ -59,6 +59,15 @@ export function pulsePeriodLabel(since?: string | null): string {
   return since ? `직전 브리핑(${pulseTimeLabel(since)}) 이후` : "지난 24시간";
 }
 
+/** 뉴스에 실리지 않은 거시·섹터 펄스 칸의 제목과 안내. 메일과 화면이 같은 말을 쓴다. */
+export const UNREPORTED_PULSE_TITLE = "뉴스에 없는 거시 펄스";
+export function unreportedPulseNote(since?: string | null): string {
+  return `${pulsePeriodLabel(since)} 매시간 실시간 취합(펄스)이 잡았지만 이번 뉴스에는 실리지 않은 거시·섹터 소식입니다.`;
+}
+export function unreportedPulseMore(more: number): string {
+  return `이 밖에 뉴스에 없는 거시 펄스가 ${more}건 더 있습니다.`;
+}
+
 export const TRIGGER_LABEL: Record<PulseImpact["trigger"], string> = {
   person: "인물 발언",
   company: "종목 직격",

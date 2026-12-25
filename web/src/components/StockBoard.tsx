@@ -14,9 +14,15 @@ import type {
   StockNewsItem,
   StockAnalysis,
   StockPositionReview,
+  UnreportedPulse,
 } from "@shared/types";
 import { formatPnlPct, horizonLabel } from "@shared/holdings";
-import { pulsePeriodLabel } from "@shared/pulse";
+import {
+  UNREPORTED_PULSE_TITLE,
+  pulsePeriodLabel,
+  unreportedPulseMore,
+  unreportedPulseNote,
+} from "@shared/pulse";
 import {
   marketLabel,
   formatPrice,
@@ -161,6 +167,36 @@ function NewsRow({ item }: { item: StockNewsItem }) {
         )}
       </p>
       <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-foreground/80">{item.summary}</p>
+    </li>
+  );
+}
+
+/** 뉴스에 없는 거시 펄스 한 줄 — NewsRow 와 같은 행 문법. */
+function UnreportedPulseRow({ item }: { item: UnreportedPulse }) {
+  const href = safeHref(item.link);
+  return (
+    <li className="py-3">
+      <h4 className="text-[15px] font-semibold leading-snug">{item.headline}</h4>
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
+        <span>
+          <span className="num font-mono">{item.at}</span> 펄스
+        </span>
+        {item.source && (
+          <>
+            <MetaDot />
+            <span>{item.source}</span>
+          </>
+        )}
+        {href && (
+          <>
+            <MetaDot />
+            <TextLink href={href} icon={<LinkIcon />}>
+              원문 보기
+            </TextLink>
+          </>
+        )}
+      </p>
+      {item.summary && <p className="mt-1.5 text-sm leading-relaxed text-foreground/80">{item.summary}</p>}
     </li>
   );
 }
@@ -561,6 +597,28 @@ export function StockBoard() {
                 </section>
               ))}
             </div>
+          )}
+
+          {/* 뉴스에 없는 거시 펄스(국내만) — 뉴스 바로 다음. 없거나 예전 스냅샷이면 그리지 않는다. */}
+          {!!snap?.unreportedPulses?.items?.length && (
+            <section>
+              <SectionHeader
+                title={UNREPORTED_PULSE_TITLE}
+                count={snap.unreportedPulses.items.length + snap.unreportedPulses.more}
+                accent={ACCENT}
+              />
+              <Notice tone="muted" icon={null} className="mb-0">
+                {unreportedPulseNote(snap.pulseSince)}
+              </Notice>
+              <ul className="divide-y">
+                {snap.unreportedPulses.items.map((p, i) => (
+                  <UnreportedPulseRow key={`${p.headline}-${i}`} item={p} />
+                ))}
+              </ul>
+              {snap.unreportedPulses.more > 0 && (
+                <p className="text-[13px] text-muted-foreground">{unreportedPulseMore(snap.unreportedPulses.more)}</p>
+              )}
+            </section>
           )}
 
           {/* 지수 — 휴장일에도 최종 거래일 종가로 계속 보인다(서술만 비어 있다). */}

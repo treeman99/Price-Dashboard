@@ -20,6 +20,9 @@ import type {
  * 이 모듈의 판정 규칙이 곧 문자로 나가는 내용이라, 테스트로 못박을 수 있어야 한다.
  */
 
+/** 투자 권유 표현을 걷어 내고 나니 남는 문장이 없을 때 대신 넣는 문구. */
+export const PULSE_REDACTED = "(투자 권유 표현이 포함되어 해당 서술을 제외했습니다.)";
+
 /** 정규화를 통과한 판정 + 지문. 원장에 넣기 직전 형태. */
 export interface NormalizedImpact {
   impact: PulseImpact;
@@ -211,11 +214,10 @@ export function normalizeImpact(
       .join(" ")
       .trim();
   };
-  const REMOVED = "(투자 권유 표현이 포함되어 해당 서술을 제외했습니다.)";
   const cleanRationale = keepFacts(rationale);
   // 제목은 보통 한 문장이라 걸리면 통째로 사라진다. 그러면 무슨 소식인지 알 수 없고, 같은 대체 문구끼리
   // 중복으로 판정되기도 한다. 근거에서 살아남은 첫 문장을 제목으로 쓴다.
-  const cleanHeadline = keepFacts(headline) || shorten(splitSentences(cleanRationale)[0], 80) || REMOVED;
+  const cleanHeadline = keepFacts(headline) || shorten(splitSentences(cleanRationale)[0], 80) || PULSE_REDACTED;
   const name = str(o?.name, 100);
 
   const impact: PulseImpact = {
@@ -227,8 +229,8 @@ export function normalizeImpact(
     direction: normalizeDirection(o?.direction),
     severity: normalizeSeverity(o?.severity),
     headline: cleanHeadline,
-    rationale: cleanRationale || REMOVED,
-    risks: keepFacts(risks) || REMOVED,
+    rationale: cleanRationale || PULSE_REDACTED,
+    risks: keepFacts(risks) || PULSE_REDACTED,
     sources,
     // 심볼이 없으면 종목 트리거일 수 없다 — 'company' 로 오면 'macro' 로 바로잡는다.
     // 그러지 않으면 거시 이슈가 종목 상한을 먹는다.
