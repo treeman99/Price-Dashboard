@@ -67,6 +67,20 @@ test("모두 뉴스에 실렸으면 칸이 없다 — 말이 조금 달라도, �
   assert.equal(pick([rec("15:01", MINERAL), rec("12:01", RATE)], n), null);
 });
 
+test("동사 활용, 뉴스가 생략한 날짜와 조건절은 다른 소식으로 보지 않는다", () => {
+  assert.ok(isReportedBy("예시국 당국, 가나전자·다라반도체 소집해 장비 재고 점검",
+    news("예시국, 반도체 기업 소집…대비태세 점검", "예시국 위원회가 가나전자와 다라반도체를 불러 장비 재고를 보고받았다.")));
+  const truce = "예시국·모의국 무역휴전 내년 7월 10일까지 6개월 연장 발표";
+  assert.ok(isReportedBy(truce, news("예시국·모의국 무역휴전 연장에 아시아 증시 반등", "반도체주가 올랐다.")));
+  assert.ok(isReportedBy(truce, news("예시국·모의국 무역휴전 연장에 증시 반등", "11월 물가 상승률은 3.4%였다.")));
+  assert.ok(!isReportedBy(truce, news("예시국·모의국 무역휴전 3개월 연장에 증시 반등")));
+  assert.ok(!isReportedBy(truce, news("예시국·모의국 무역휴전 연장에 증시 반등", "이번 연장은 3개월이다.")));
+  assert.ok(!isReportedBy(truce, news("예시국·모의국 무역휴전 종료에 증시 하락")));
+  const ban = "예시국, 반도체 통제법 확정 시 가상 광물 수출 전면 금지 검토";
+  assert.ok(isReportedBy(ban, news("남은 광물 불씨", "예시국이 가상 광물 수출 전면 금지를 검토하는 것으로 알려졌다.")));
+  assert.ok(!isReportedBy(ban, news("예시국, 가상 광물 수출 허가제 검토")));
+});
+
 test("★ 주제만 같고 사실이 다르면 싣는다", () => {
   // 지표값이 다름(지난달 수치)
   assert.ok(!isReportedBy("예시국 11월 소비자물가 3.8% 상승", news("예시국 11월 소비자물가 3.1% 상승")));

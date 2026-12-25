@@ -36,7 +36,7 @@ const SAME_WORDS: [RegExp, string][] = [
 const NOISE = new Set(["미국", "보도", "발표", "관련", "전망", "예정", "수도"]);
 /** 일을 없던 것으로 돌리는 말. 펄스와 뉴스 한쪽에만 있으면 같은 소식으로 보지 않는다. */
 const REVERSAL = /거부|부결|무산|철회|취소|번복|부인|불발|폐기/;
-const PARTICLE = /(으로|에서|까지|부터|에게|이나|은|는|이|가|을|를|의|에|도|로|와|과|만)$/;
+const PARTICLE = /(으로|에서|까지|부터|에게|이나|했다|한다|하는|하고|하며|해|은|는|이|가|을|를|의|에|도|로|와|과|만)$/;
 
 function normalize(s: string): string {
   return SAME_WORDS.reduce((t, [re, to]) => t.replace(re, to), s)
@@ -58,8 +58,14 @@ function wordsOf(text: string): string[] {
   return [...new Set([...words, ...numbers])];
 }
 
+/** "중국, 통제법 확정 시 희토류 수출 금지 검토"의 "통제법 확정 시". 뉴스는 조건을 자주 생략한다. */
+const CONDITION = /(?<=,\s*)[^,]*?[가-힣]\s시\s+(?=\S)/;
+/** 날짜·기간. 뉴스에 아예 없으면 생략한 세부이고, 다른 날짜가 있으면 다른 소식일 수 있다. */
+const DATE = /^(\d[\d.]*(월|일|년|개월)|내년|올해|이달)$/;
+
 /** 제목의 첫 토막('…' 앞)이 그 소식이고 뒤는 덧붙인 배경이다. 첫 토막이 너무 짧으면 제목 전체를 쓴다. */
-function keyWords(headline: string): string[] {
+function keyWords(raw: string): string[] {
+  const headline = raw.replace(CONDITION, "");
   const main = wordsOf(headline.split(CLAUSE)[0]);
   return main.length >= 3 ? main : wordsOf(headline);
 }
@@ -94,11 +100,17 @@ export function isReportedBy(headline: string, news: Pick<StockNewsItem, "title"
   const ending = keys.filter((k) => !/^\d/.test(k)).at(-1);
   const reversed = REVERSAL.test(headline.split(CLAUSE)[0]);
 
+  // 날짜를 뺀 나머지. 이 소식을 말하는 문장에 날짜가 없을 때만, 나머지가 셋 이상이고 **전부** 맞아야 한다.
+  const undated = keys.filter((k) => !DATE.test(k));
+  const dated = [news.title, ...sentencesOf(news.summary)].map(squash).filter((t) => /\d(월|일|년|개월)/.test(t));
+  const omitsDate = undated.length >= 3 && undated.length < keys.length && !dated.some((t) => undated.some((k) => contains(t, k)));
+
   const says = (text: string): boolean => {
     if (REVERSAL.test(text) !== reversed) return false;
     const hits = keys.filter((k) => contains(text, k));
     if (figures.some((f) => !hits.includes(f)) || (actor && !hits.includes(actor))) return false;
     if (hits.length / keys.length > COVERED_RATIO && (!ending || hits.includes(ending))) return true;
+    if (omitsDate && undated.every((k) => hits.includes(k))) return true;
     // 숫자 둘 이상이 한 문장에서 모두 맞으면 말이 달라도 같은 발표다.
     return numbers.length >= 2 && numbers.every((n) => hits.includes(n)) && hits.length / keys.length >= 0.6;
   };
