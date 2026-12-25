@@ -51,7 +51,7 @@ export const TAB_CONFIG: Record<ConfigTabId, TabConfigDef> = {
         kind: "boolean",
         path: "report.notifyEmail",
         label: "메일로 받기",
-        hint: "보고서 전문을 Gmail 로 보냅니다(.env 메일 설정·Google 계정 연결 필요). 새 항목이 없는 회차는 보내지 않습니다.",
+        hint: "보고서 전문을 Gmail 로 뉴스·유튜브 두 통으로 보냅니다(.env 메일 설정·Google 계정 연결 필요). 새 항목이 없는 회차는 보내지 않습니다.",
       },
       {
         kind: "boolean",

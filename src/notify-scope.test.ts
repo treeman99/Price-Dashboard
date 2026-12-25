@@ -83,6 +83,7 @@ test("메일을 보내는 곳: 보고서 발송 모듈 + 증시·팝업/전시·
 test("notify 모듈을 import 하는 곳: 보고서 발송·Google 연결 라우트·메일 복구한 세 탭 수집기뿐", () => {
   const allowed = new Set([
     "src/report/deliver.ts",
+    "src/report/email.ts", // 보고서 메일 본문(순수 함수)
     "src/api/routes.ts",
     "src/stock/stock.ts",
     "src/events/events.ts",
@@ -104,7 +105,7 @@ test("notify 모듈을 import 하는 곳: 보고서 발송·Google 연결 라우
 test("수집기 번들 쪽 코드는 발송·price 실행기를 import 하지 않는다(봇 홈 수집기는 발송하지 않는다)", () => {
   for (const f of ["cli.ts", "pipeline.ts", "defaults.ts", "merge.ts", "models.ts", "render.ts", "output.ts"]) {
     const text = read(`src/report/${f}`);
-    assert.doesNotMatch(text, /from ["']\.\/(deliver|service)\.ts["']|from ["'][./]*notify\//, f);
+    assert.doesNotMatch(text, /from ["']\.\/(deliver|email|service)\.ts["']|from ["'][./]*notify\//, f);
   }
 });
 

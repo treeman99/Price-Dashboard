@@ -4,6 +4,7 @@ import { db } from "./db/index.ts";
 import { startServer } from "./api/server.ts";
 import { startScheduler } from "./scheduler/scheduler.ts";
 import { startUptimeWatch } from "./uptime/index.ts";
+import { resumePendingMails } from "./report/service.ts";
 
 async function bootstrap() {
   // 설정 검증 — 서버 기동은 막지 않되 경고 출력
@@ -30,6 +31,9 @@ async function bootstrap() {
   await startUptimeWatch();
 
   startScheduler();
+
+  // 보고서 메일 두 통을 보내다 꺼졌으면 못 보낸 것만 이어 보낸다(보낸 메일은 다시 보내지 않는다).
+  void resumePendingMails();
 
   log.info(`준비 완료. 대시보드: http://localhost:${config.port}`);
 }

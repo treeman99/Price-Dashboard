@@ -167,13 +167,26 @@ export interface DailyReportRunSummary {
   models: { key: string; label: string; outcome: DailyReportModelOutcome }[];
   counts: DailyReportCounts;
   highlights: string[];
-  /** price 가 이 실행 결과로 메일·문자를 보냈는지(보낸 채널만). */
+  /** price 가 이 실행 결과로 메일·문자를 보냈는지(보낸 채널만). 메일은 두 통을 모두 보냈을 때의 시각. */
   delivered: { email?: string; imessage?: string };
+  /** 메일별 발송 상태(2026-12-25 부터 뉴스·유튜브 두 통). 그 전 회차에는 없다. */
+  mails?: DailyReportMailState[];
   /**
    * 보내려다 실패한 채널(그 뒤 다시 보내 성공하면 지운다). 2026-12-06 부터 기록 — 예전 서버 응답에는 없을 수 있다.
    * 예: 메시지 앱이 멈춰 문자가 시간 초과로 실패(2026-12-03~04).
    */
   deliveryFailures?: DailyReportDeliveryFailures;
+}
+
+/** 한 회차를 나눠 보내는 메일(보내는 순서). 유튜브 메일은 영상·추천 업로드가 있을 때만 보낸다. */
+export const DAILY_REPORT_MAIL_KINDS = ["news", "youtube"] as const;
+export type DailyReportMailKind = (typeof DAILY_REPORT_MAIL_KINDS)[number];
+export const DAILY_REPORT_MAIL_LABEL: Record<DailyReportMailKind, string> = { news: "뉴스", youtube: "유튜브" };
+
+/** 메일 한 통의 발송 상태. sentAt 이 null 이면 아직 못 보냈다. */
+export interface DailyReportMailState {
+  kind: DailyReportMailKind;
+  sentAt: string | null;
 }
 
 /** 채널별 발송 실패 — 시각(ISO)과 사람이 읽는 사유(본문·주소 없음). */

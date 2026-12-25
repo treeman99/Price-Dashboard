@@ -521,7 +521,7 @@ test("12/8 재현: 정시 회차 문자가 시간 초과로 실패하면 실행�
   assert.deepEqual(calls[0], { smsAutoRetry: true }, "정시 발송은 자동 재시도 안내를 메일에 싣게 한다");
   assert.equal(svc.getReportLastAttempt()?.runId, id, "보고서 실행은 재시도를 기다리지 않고 끝난다");
 
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
   assert.deepEqual(slept, [5 * 60_000, 15 * 60_000]);
   assert.deepEqual(calls.slice(1), [
     { only: ["imessage"], smsAutoRetry: true, smsRestart: "always" },
@@ -541,7 +541,7 @@ test("자동 재시도 사이에는 '다음 재시도' 안내가, 끝까지 실�
       seen.push(svc.getReportRun(rid)?.deliveryFailures?.imessage?.reason ?? "");
     },
   });
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
   assert.equal(calls.length, 3, "첫 발송 + 재시도 2회");
   assert.match(seen[0], /\(5분·20분 뒤 자동 재시도 예정\)$/, "첫 재시도 전");
   assert.match(seen[1], /자동 재시도 1\/2 실패, 15분 뒤 다시 시도/, "둘째 재시도 전");
@@ -569,7 +569,7 @@ test("첫 실패 직후 발송 기록에 '5분·20분 뒤 자동 재시도 예�
   assert.match(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason ?? "", /\(5분·20분 뒤 자동 재시도 예정\)$/);
   saveTabSettings({ report: { notifyEmail: true, notifyImessage: false } }); // 재시도는 스위치가 꺼진 걸 보고 멈춘다.
   release();
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
 });
 
 test("자동 재시도 전에 사용자가 [문자로 보내기]로 보냈으면 재시도하지 않는다", async () => {
@@ -580,7 +580,7 @@ test("자동 재시도 전에 사용자가 [문자로 보내기]로 보냈으면
       await svc.sendReportRun(rid, ["imessage"], async () => smsOk("2026-12-08T00:15:00.000Z"));
     },
   });
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
   assert.equal(calls.length, 1, "자동 재시도 발송은 없다");
   assert.equal(slept.length, 1);
   assert.equal(svc.getReportRun(id)?.delivered.imessage, "2026-12-08T00:15:00.000Z");
@@ -590,7 +590,7 @@ test("자동 재시도 전에 사용자가 [문자로 보내기]로 보냈으면
 test("다시 보내도 소용없는 문자 실패(권한·스크립트 오류)는 자동 재시도하지 않는다", async () => {
   saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
   const { id, calls, slept } = await runWithDeliveries([smsFail(false)]);
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
   assert.equal(calls.length, 1);
   assert.deepEqual(slept, []);
   assert.equal(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason, TIMEOUT_REASON, "예정 문구 없이 사유만");
@@ -599,7 +599,181 @@ test("다시 보내도 소용없는 문자 실패(권한·스크립트 오류)�
 test("재시도 결과가 '다시 보내도 소용없는' 실패로 바뀌면 남은 재시도를 멈춘다", async () => {
   saveTabSettings({ report: { notifyEmail: true, notifyImessage: true } });
   const { id, calls } = await runWithDeliveries([smsFail(true), smsFail(false, false)]);
-  await svc.__waitSmsRetriesForTest();
+  await svc.__waitRetriesForTest();
   assert.equal(calls.length, 2);
   assert.match(svc.getReportRun(id)?.deliveryFailures?.imessage?.reason ?? "", /자동 재시도 1\/2 실패, 더 시도하지 않음/);
+});
+
+// ── 메일 두 통의 발송 상태(2026-12-25) ─────────────────────────────────────────────────────
+// 실제 deliverReport 에 가짜 발송기를 끼워 발송 기록까지 함께 본다(실제 메일·문자 없음).
+
+const deliverMod = await import("./deliver.ts");
+const { config } = await import("../config.ts");
+const { __setStorePathForTest } = await import("../notify/google-auth.ts");
+const LEDGER = path.join(DATA, "daily-report-delivery.json");
+const ledger = () => JSON.parse(fs.readFileSync(LEDGER, "utf8"));
+
+/** 가짜 발송기를 끼운다. fail(제목, 몇 번째 발송) 이 true 면 그 메일은 실패. 돌려준 배열에 보낸 제목 종류가 쌓인다. */
+function mailbox(fail: (kind: string, n: number) => boolean = () => false): string[] {
+  const store = path.join(TMP, "fake-oauth.json");
+  fs.writeFileSync(store, JSON.stringify({ refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, email: "me@example.com", needsReauth: false, lastError: null, lastSuccessAt: null }));
+  __setStorePathForTest(store);
+  Object.assign(config.notify, { email: true, gmailAddress: "me@example.com", googleClientId: "c", googleClientSecret: "s", imessage: false });
+  saveTabSettings({ report: { notifyEmail: true, notifyImessage: false } });
+  const sent: string[] = [];
+  let n = 0;
+  deliverMod.__setReportSendersForTest({
+    mail: async ({ subject }) => {
+      const kind = subject.startsWith("🗞️ IT 보고서 ") ? "뉴스" : "유튜브";
+      const bad = fail(kind, ++n);
+      sent.push(bad ? `${kind} 실패` : kind);
+      return !bad;
+    },
+    imessage: async () => assert.fail("문자는 꺼져 있다"),
+  });
+  return sent;
+}
+after(() => {
+  deliverMod.__setReportSendersForTest(null);
+  __setStorePathForTest(null);
+});
+
+/** 실제 발송 경로로 정시 회차 1회. */
+async function scheduledRun(sleep: () => Promise<void> = async () => {}): Promise<{ id: string; deps: Parameters<typeof svc.runDailyReportJob>[1] & object }> {
+  const id = runId();
+  const d = deps({
+    collector: async () => {
+      writeRun(id, report(id));
+      return { code: 0, stdout: JSON.stringify({ ok: true, runId: id }) };
+    },
+  });
+  const real = { ...d.deps, sleep, deliver: deliverMod.deliverReport };
+  await svc.runDailyReportJob("schedule", real);
+  return { id, deps: real };
+}
+
+test("두 통 모두 성공: 메일별 시각과 완료 시각(email)을 남긴다", async () => {
+  const sent = mailbox();
+  const { id } = await scheduledRun();
+  await svc.__waitRetriesForTest();
+  assert.deepEqual(sent, ["뉴스", "유튜브"]);
+  const row = svc.listReportRuns().find((r) => r.runId === id)!;
+  assert.ok(row.delivered.email);
+  assert.deepEqual(row.mails?.map((m) => [m.kind, !!m.sentAt]), [["news", true], ["youtube", true]]);
+  assert.equal(row.deliveryFailures, undefined);
+});
+
+test("한 통만 실패하면 자동 재시도는 그 메일만 다시 보내고, 성공하면 실패 표시를 지운다", async () => {
+  const sent = mailbox((kind, n) => kind === "유튜브" && n <= 3);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { id } = await scheduledRun(() => gate);
+  const mid = svc.getReportRun(id)!;
+  assert.equal(mid.delivered.email, undefined, "두 통을 다 보내기 전에는 '메일 보냄'이 아니다");
+  assert.deepEqual(mid.mails?.map((m) => [m.kind, !!m.sentAt]), [["news", true], ["youtube", false]]);
+  assert.match(mid.deliveryFailures?.email?.reason ?? "", /^유튜브 메일 발송 실패.*5분·20분 뒤 자동 재시도 예정/);
+  release();
+  await svc.__waitRetriesForTest();
+  assert.deepEqual(sent, ["뉴스", "유튜브 실패", "유튜브 실패", "유튜브"], "뉴스 메일은 한 번만");
+  const done = svc.getReportRun(id)!;
+  assert.ok(done.delivered.email);
+  assert.equal(done.deliveryFailures, undefined);
+});
+
+test("재시도까지 실패하면 멈추고, 화면의 '메일로 보내기'는 못 보낸 메일만 보낸다. 다 보낸 회차는 두 통을 다시 보낸다", async () => {
+  let broken = true;
+  const sent = mailbox((kind) => kind === "뉴스" && broken);
+  const { id } = await scheduledRun();
+  await svc.__waitRetriesForTest();
+  assert.deepEqual(sent, ["뉴스 실패", "유튜브", "뉴스 실패", "뉴스 실패"]);
+  assert.match(svc.getReportRun(id)?.deliveryFailures?.email?.reason ?? "", /자동 재시도 2\/2 실패, 더 시도하지 않음/);
+  broken = false;
+  sent.length = 0;
+  assert.ok((await svc.sendReportRun(id, ["email"]))?.sent.email);
+  assert.deepEqual(sent, ["뉴스"]);
+  assert.equal(svc.getReportRun(id)?.deliveryFailures, undefined);
+  await svc.sendReportRun(id, ["email"]);
+  assert.deepEqual(sent, ["뉴스", "뉴스", "유튜브"], "사용자가 다시 누르면 두 통");
+});
+
+test("두 메일 사이에 서비스가 꺼졌다 켜지면 남은 메일만 이어 보내고, 다시 켜도 또 보내지 않는다", async () => {
+  // 뉴스를 보낸 직후 유튜브 발송이 끝나지 않은 채 꺼진 상황: 이 시점의 발송 기록 파일을 떠 둔다.
+  const sent = mailbox();
+  let snapshot = "";
+  deliverMod.__setReportSendersForTest({
+    mail: async ({ subject }) => {
+      if (subject.startsWith("▶️")) snapshot = fs.readFileSync(LEDGER, "utf8");
+      return true;
+    },
+    imessage: async () => {},
+  });
+  const { id, deps: d } = await scheduledRun();
+  const rec = JSON.parse(snapshot)[id];
+  assert.ok(rec.mailRound.mails.news, "뉴스는 유튜브를 보내기 전에 이미 기록돼 있다");
+  assert.equal(rec.mailRound.mails.youtube, null);
+  assert.equal(rec.email, undefined);
+
+  fs.writeFileSync(LEDGER, snapshot);
+  svc.__resetReportServiceForTest();
+  const after1 = mailbox();
+  await svc.resumePendingMails(d);
+  assert.deepEqual(after1, ["유튜브"]);
+  assert.ok(ledger()[id].email);
+  await svc.resumePendingMails(d);
+  assert.deepEqual(after1, ["유튜브"], "두 번째 시작에는 보낼 것이 없다");
+  assert.deepEqual(sent, []);
+});
+
+test("예전 형식 발송 기록: 다시 뜨거나 이어받아도 지난 회차를 다시 보내지 않는다(기록도 그대로)", async () => {
+  const sent = mailbox();
+  const ids = [runId(), runId(), runId()];
+  for (const id of ids) writeRun(id, report(id));
+  const old = {
+    [ids[0]]: { email: new Date().toISOString() },
+    [ids[1]]: { email: new Date().toISOString(), imessage: new Date().toISOString() },
+    [ids[2]]: { failed: { email: { at: new Date().toISOString(), reason: "메일 발송 실패(서버 로그 참고)" } } },
+  };
+  fs.writeFileSync(LEDGER, JSON.stringify(old));
+  await svc.resumePendingMails();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(ledger(), old);
+  const row = svc.listReportRuns().find((r) => r.runId === ids[0])!;
+  assert.equal(row.delivered.email, old[ids[0]].email);
+  assert.equal(row.mails, undefined);
+
+  // 같은 실행을 다시 마무리해도(이어받기 등) 보낸 회차는 건너뛴다.
+  const d = deps({ collector: async () => ({ code: 0, stdout: JSON.stringify({ ok: true, runId: ids[0] }) }) });
+  await svc.runDailyReportJob("schedule", { ...d.deps, deliver: deliverMod.deliverReport });
+  assert.deepEqual(sent, []);
+});
+
+test("이어 보내지 않는 경우: 12시간이 지난 발송, 메일 스위치 꺼짐, 되돌린 예전 코드가 그 뒤에 한 통으로 보낸 기록", async () => {
+  const sent = mailbox();
+  const id = runId();
+  writeRun(id, report(id));
+  const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const half = (startedAt: string) => ({ mailRound: { startedAt, mails: { news: startedAt, youtube: null } } });
+  const put = (rec: unknown) => fs.writeFileSync(LEDGER, JSON.stringify({ [id]: rec }));
+  put(half(ago(13)));
+  await svc.resumePendingMails();
+  put({ ...half(ago(2)), email: ago(1) });
+  await svc.resumePendingMails();
+  assert.deepEqual(svc.getReportRun(id)?.mails?.map((m) => !!m.sentAt), [true, true]);
+  put(half(ago(1)));
+  saveTabSettings({ report: { notifyEmail: false } });
+  await svc.resumePendingMails();
+  assert.deepEqual(sent, []);
+  saveTabSettings({ report: { notifyEmail: true } });
+  await svc.resumePendingMails();
+  assert.deepEqual(sent, ["유튜브"], "조건이 맞으면 남은 것만");
+});
+
+test("같은 회차를 동시에 보내려 하면 한쪽만 보낸다", async () => {
+  const sent = mailbox();
+  const id = runId();
+  writeRun(id, report(id));
+  const [a, b] = await Promise.all([svc.sendReportRun(id, ["email"]), svc.sendReportRun(id, ["email"])]);
+  assert.deepEqual(sent, ["뉴스", "유튜브"]);
+  assert.ok(a?.sent.email);
+  assert.match(b?.skipped.email ?? "", /이미 보내는 중/);
 });
