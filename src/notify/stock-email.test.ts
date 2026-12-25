@@ -486,6 +486,13 @@ test("포지션: 섹션은 맨 앞, 목표·손절은 거리 텍스트, 펄스�
   assert.ok(html.includes("손익·거리 수치는 서버가 계산한 값이며, 서술은 AI 영향도 판정입니다. 매매 권유가 아닙니다."));
 });
 
+test("포지션: 국내처럼 펄스 시작 시각이 있으면 '직전 브리핑 이후'로 적는다", () => {
+  const since = new Date(2026, 11, 24, 17, 0).toISOString();
+  const html = buildStockEmailHtml(snapshot({ positions: [position()], pulseSince: since }));
+  assert.ok(html.includes(">직전 브리핑(12-24 17:00) 이후 실시간 취합</div>"));
+  assert.ok(!html.includes("지난 24시간 실시간 취합"));
+});
+
 test("포지션: 손실은 하락색, 목표·손절이 없으면 거리 줄을 그리지 않는다", () => {
   const html = buildStockEmailHtml(
     snapshot({ positions: [position({ pnlPct: -4.5, targetPrice: null, stopPrice: null, pulseSummary: null })] })

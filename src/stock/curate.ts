@@ -3,6 +3,7 @@ import { runStockAgent, extractJson as extractAgentJson } from "./agent.ts";
 import { fallbackModelFor, getAgentModel } from "../util/model-store.ts";
 import { localDate } from "../util/date.ts";
 import { horizonLabel, formatPnlPct } from "../../shared/holdings.ts";
+import { pulsePeriodLabel } from "../../shared/pulse.ts";
 import { closeCaution, formatPrice } from "../../shared/stock.ts";
 import { IMPORTANT_8K_ITEMS, ITEMS_8K_KO, type SecDigest, type SecQuarter } from "./sec.ts";
 import { gateSnapshotLanguage } from "./language-gate.ts";
@@ -91,7 +92,7 @@ export interface IndexQuoteRow {
 }
 
 /**
- * 브리핑 프롬프트에 주입할 보유 종목 1건 + 지난 24시간 펄스 요약.
+ * 브리핑 프롬프트에 주입할 보유 종목 1건 + 펄스 요약(미국 = 지난 24시간, 국내 = 직전 브리핑 이후).
  *
  * `pulseNotes` 가 이 구조의 존재 이유다. 펄스는 화면도 이메일도 없어서(인터뷰 결정)
  * 문자 문턱을 넘지 못한 판정은 원장에만 남는다. 그것들이 사용자에게 도달하는 **유일한
@@ -99,7 +100,7 @@ export interface IndexQuoteRow {
  */
 export interface PositionPromptRow {
   holding: StockHoldingSummary;
-  /** 지난 24시간 펄스 판정 헤드라인들(문턱 미달 포함). 없으면 빈 배열. */
+  /** 펄스 판정 헤드라인들(문턱 미달 포함). 없으면 빈 배열. */
   pulseNotes: string[];
 }
 
@@ -121,8 +122,12 @@ export interface StockPromptInput {
   indices: IndexQuoteRow[];
   /** 원달러 환율. 없으면 null. */
   exchangeRate: { value: number; changePct: number | null } | null;
-  /** 이 시장의 보유 종목 + 24시간 펄스 요약. 없으면 포지션 섹션을 통째로 생략한다. */
+  /** 이 시장의 보유 종목 + 펄스 요약. 없으면 포지션 섹션을 통째로 생략한다. */
   positions?: PositionPromptRow[];
+  /** 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 '지난 24시간'으로 적는다(미국). */
+  pulseSince?: string;
+  /** 종목 없는 거시·섹터 펄스(국내만). 비면 블록을 통째로 뺀다. */
+  macroPulses?: string[];
   /**
    * SEC EDGAR 최근 8-K 공시 + 최근 제출 분기 실적(sec.ts). **미국장에서만** 쓰고, null/생략이면
    * 블록을 통째로 뺀다 — SEC 가 죽거나 User-Agent 가 없으면 기존 프롬프트와 글자 하나 다르지 않다.
@@ -176,15 +181,16 @@ function indexTable(rows: IndexQuoteRow[]): string {
  * 보유 종목 섹션. **손익 숫자는 서버가 계산해 넣고 LLM 은 인용만** 한다
  * (등록 종목 시세표와 같은 원칙 — 프롬프트 단계에서 막지 않으면 서술문 안의 숫자가 오염된다).
  */
-function positionSection(rows: PositionPromptRow[]): string {
+function positionSection(rows: PositionPromptRow[], pulseSince?: string): string {
+  const period = pulsePeriodLabel(pulseSince);
   const body = rows
     .map(({ holding: h, pulseNotes }) => {
       const target = h.targetPrice != null ? formatPrice(h.targetPrice, h.currency) : "미설정";
       const stop = h.stopPrice != null ? formatPrice(h.stopPrice, h.currency) : "미설정";
       const memo = h.memo ? `\n  · 보유 이유(사용자 메모): ${h.memo}` : "";
       const pulse = pulseNotes.length
-        ? `\n  · 지난 24시간 실시간 취합에서 잡힌 것:\n${pulseNotes.map((n) => `    - ${n}`).join("\n")}`
-        : "\n  · 지난 24시간 실시간 취합: 특이사항 없음";
+        ? `\n  · ${period} 실시간 취합에서 잡힌 것:\n${pulseNotes.map((n) => `    - ${n}`).join("\n")}`
+        : `\n  · ${period} 실시간 취합: 특이사항 없음`;
       const caution = closeCaution(h.history);
       return (
         `- ${h.name} (${h.symbol}) · 투자기간 ${horizonLabel(h.horizon)}\n` +
@@ -200,12 +206,19 @@ ${body}
 
 포지션 점검 작성 지침 — positions[] 에 **위 보유 종목 각각에 대해** 한 항목씩 쓴다:
 - symbol 은 위 목록과 **정확히 동일하게** 적는다(서버가 symbol 로 손익 숫자를 붙인다).
-- factors: 오늘 이 종목에 작용하는 요인을 관측된 사실로 정리한다. 위 '지난 24시간 실시간 취합'에
+- factors: 오늘 이 종목에 작용하는 요인을 관측된 사실로 정리한다. 위 '${period} 실시간 취합'에
   잡힌 것이 있으면 **반드시 반영**하라 — 그 내용은 사용자가 아직 문자로 받지 못한 것이 섞여 있어,
   이 브리핑이 유일한 전달 경로다.
-- pulseSummary: 지난 24시간 취합 내용을 1~2문장으로 압축한다. 특이사항이 없으면 null.
+- pulseSummary: ${period} 취합 내용을 1~2문장으로 압축한다. 특이사항이 없으면 null.
 - ⛔ **매수·매도·비중조절·익절·손절 같은 행동 지시는 여기서도 금지다.** 목표가·손절가는 사용자가
   이미 입력해 둔 값이므로 "현재가가 손절가 대비 -4.2%" 처럼 **거리를 사실로 서술**하는 것까지만 하라.`;
+}
+
+/** 종목에 속하지 않는 펄스. 보유 종목 섹션과 섞지 않는다 — 특정 종목의 소식으로 읽히면 안 된다. */
+function macroPulseSection(notes: string[], pulseSince?: string): string {
+  return `[거시·섹터 실시간 취합] (${pulsePeriodLabel(pulseSince)} 매시간 취합에서 잡힌 것 중 특정 종목에 속하지 않는 소식)
+${notes.map((n) => `- ${n}`).join("\n")}
+이미 알려진 소식이니 그대로 옮기지 말고, 그 뒤 달라진 것과 국내 증시·보유 종목에 미치는 영향을 보라.`;
 }
 
 /** USD 금액 → "$109.42B" / "-$1.20M". 실적 표 전용(시세 표는 formatPrice 를 쓴다). */
@@ -572,7 +585,9 @@ ${quoteTable(input.quotes)}
 [확정 시세 — 지수]
 ${indexTable(input.indices)}
 ${fx}
-${input.positions?.length ? `\n${positionSection(input.positions)}\n` : ""}${
+${input.positions?.length ? `\n${positionSection(input.positions, input.pulseSince)}\n` : ""}${
+    input.macroPulses?.length ? `\n${macroPulseSection(input.macroPulses, input.pulseSince)}\n` : ""
+  }${
     // 미국장 전용. 한국장 입력에 sec 가 실려 와도 넣지 않는다 — SEC 는 미국 상장사 자료다.
     input.market === "us" && input.sec ? `\n${secSection(input.sec)}\n` : ""
   }
@@ -998,6 +1013,7 @@ function toSnapshot(
     analyses,
     watchlist,
     positions,
+    ...(input.pulseSince ? { pulseSince: input.pulseSince } : {}),
     disclaimer: STOCK_DISCLAIMER,
     notes: n.notes,
   };

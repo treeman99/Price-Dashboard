@@ -16,6 +16,7 @@ import type {
   StockPositionReview,
 } from "@shared/types";
 import { formatPnlPct, horizonLabel } from "@shared/holdings";
+import { pulsePeriodLabel } from "@shared/pulse";
 import {
   marketLabel,
   formatPrice,
@@ -181,7 +182,7 @@ function LevelCell({ price, pct, currency }: { price: number | null; pct: number
  * `pulseSummary` 가 이 행에서 가장 중요한 블록이다 — 시간당 취합은 화면에 피드를 남기지
  * 않으므로(인터뷰 결정), 문자 문턱을 넘지 못한 판정이 사용자에게 도달하는 **유일한 경로**다.
  */
-function PositionRow({ p }: { p: StockPositionReview }) {
+function PositionRow({ p, pulseSince }: { p: StockPositionReview; pulseSince?: string }) {
   return (
     <tr>
       <td className="whitespace-nowrap">
@@ -214,7 +215,7 @@ function PositionRow({ p }: { p: StockPositionReview }) {
               p.factors && "mt-2"
             )}
           >
-            <strong className="font-semibold text-foreground">지난 24시간 실시간 취합</strong>
+            <strong className="font-semibold text-foreground">{pulsePeriodLabel(pulseSince)} 실시간 취합</strong>
             <br />
             {p.pulseSummary}
           </div>
@@ -530,7 +531,7 @@ export function StockBoard() {
                   </thead>
                   <tbody>
                     {snap.positions.map((p) => (
-                      <PositionRow key={`${p.market}-${p.symbol}`} p={p} />
+                      <PositionRow key={`${p.market}-${p.symbol}`} p={p} pulseSince={snap.pulseSince} />
                     ))}
                   </tbody>
                 </table>
