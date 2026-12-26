@@ -188,7 +188,8 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 > 본영상·채널 차단·추천 채널을 할 수 있다. 켜 두면 메일·문자로도 받는다(문자는 보고서만 — 증시·팝업/전시·스킬 랭킹은 메일만 보낸다). 메일은 회차마다
 > 뉴스(`🗞️ IT 보고서 …`)와 유튜브(`▶️ IT 유튜브 …`, 영상·추천 업로드가 있을 때만) 두 통이고, 한 통이 95KB 를 넘으면 보조 출처·긴 요약·
 > 항목 수를 차례로 줄인다. 한 통만 실패하면 5분·20분 뒤와 서비스가 다시 뜰 때 그 메일만 다시 보낸다(`data/daily-report-delivery.json`). 수집기 코드는 `src/report/`, 직접 실행은
-> `npm run daily:report`, 운영 배포는 `npm run daily:report:bundle`, 운영 가이드는 봇 홈의 `daily-news-runbook.md`.
+> `npm run daily:report`, 운영 배포는 `npm run daily:report:bundle`(묻지 않고 바로 운영 수집기를 덮어쓴다 — 시험용은
+> `npm run daily:report:bundle -- --out <폴더>`, 설명은 `node tools/daily-report/bundle.mjs --help`), 운영 가이드는 봇 홈의 `daily-news-runbook.md`.
 > 모델이 검색 경유 주소(Gemini `vertexaisearch.cloud.google.com/grounding-api-redirect/…`, `google.com/url?q=…` 등)를
 > 주면 수집 직후 원래 기사 주소로 풀어 저장하고(못 풀면 화면·메일에 '원래 주소 확인 불가'), 지난 실행은
 > `npm run daily:report:resolve-links` 가 실행 폴더에 `link-resolutions.json` 을 써서 price 가 덧씌워 보여 준다(report.json 불변).

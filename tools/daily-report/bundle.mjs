@@ -3,7 +3,9 @@
  * 일일 뉴스·유튜브 통합 보고서 수집기를 **저장소 밖 운영 경로**에 배포한다.
  *
  *   node tools/daily-report/bundle.mjs [--out <디렉터리>]
- *   (기본 출력: ~/.orca/bots/it-news/daily-news/collector)
+ *   (기본 출력: ~/.orca/bots/it-news/daily-news/collector — --out 이 없으면 묻지 않고 바로 덮어쓴다)
+ *
+ * --help 는 설명만 보여 주고, 모르는 옵션·남는 인자는 아무것도 쓰지 않고 멈춘다(options.mjs).
  *
  * 왜: Orca 자동화가 임시 워크트리(또는 저장소 체크아웃)에 의존하지 않도록 src/report/cli.ts 를
  * 단일 ESM 파일로 묶는다. Claude Agent SDK 는 플랫폼별 실행 바이너리를 자기 위치 기준으로 찾으므로
@@ -15,14 +17,22 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { helpText, parseBundleArgs } from "./options.mjs";
+
+// 옵션 검사는 어떤 쓰기보다 먼저 끝나야 한다.
+const parsed = parseBundleArgs(process.argv.slice(2), { home: os.homedir(), cwd: process.cwd(), npmEnv: process.env });
+if (parsed.kind === "help") {
+  console.log(helpText(os.homedir()));
+  process.exit(0);
+}
+if (parsed.kind === "error") {
+  console.error(`${parsed.message}\n아무것도 쓰지 않았습니다. 도움말: node tools/daily-report/bundle.mjs --help`);
+  process.exit(2);
+}
+const { out } = parsed;
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const require = createRequire(path.join(repo, "package.json"));
-const args = process.argv.slice(2);
-const outIdx = args.indexOf("--out");
-const out = path.resolve(
-  outIdx >= 0 ? args[outIdx + 1] : path.join(os.homedir(), ".orca", "bots", "it-news", "daily-news", "collector")
-);
 
 const esbuild = require("esbuild");
 fs.mkdirSync(out, { recursive: true });
