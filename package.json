@@ -14,7 +14,7 @@
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
     "build": "npm run web:build",
-    "test": "tsx --test \"{src,shared,web/src}/**/*.test.ts\"",
+    "test": "tsx --test \"{src,shared,tools,web/src}/**/*.test.{ts,mjs}\"",
     "daily:report": "tsx src/report/cli.ts",
     "daily:report:bundle": "node tools/daily-report/bundle.mjs",
     "daily:report:resolve-links": "tsx src/report/resolve-links-cli.ts"
