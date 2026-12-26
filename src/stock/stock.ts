@@ -720,7 +720,9 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     // 스냅샷을 '완료'로 치면 그 세션의 결산이 영영 재시도되지 않는다(다음 아침에는
     // lastUsSessionDate 가 이미 전진해 있어 누락이 조용히 확정된다).
     // prev 는 **같은 역할**의 스냅샷이라 role='close' 일 때 정확히 결산 이력을 가리킨다.
-    const lastSettled = prev?.source === "llm" ? (prev.sessionDate ?? null) : null;
+    // 시세 전면 장애로 메일을 미룬 스냅샷도 완료가 아니다. 완료로 치면 30분 뒤 보충 점검이
+    // '이미 결산됨'으로 슬롯을 닫아, 시세가 돌아와도 그 결산 메일이 영영 나가지 않는다.
+    const lastSettled = prev?.source === "llm" && !prev.quoteOutage ? (prev.sessionDate ?? null) : null;
     const closed = await resolveSession(market, now, today, role, lastSettled);
 
     if (closed.settled) {
@@ -843,7 +845,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     );
 
     // ── 4-b. 시세 인프라 전면 장애 판정 ──
-    // 드롭 정책 전환의 부작용 차단선이다. 네이버가 죽으면 지수는 빈 배열이 되고 등록 종목
+    // 드롭 정책 전환의 부작용 차단선이다. 네이버가 죽으면 지수는 이름만 남고 등록 종목
     // 시세는 전부 null 이 되며 watchlist 는 통째로 드롭되는데, LLM 뉴스·분석 서술은 그대로
     // 남는다. 그러면 hasContent(지수+뉴스+분석)가 참이라 **알맹이 없는 브리핑이 발송되고
     // 슬롯이 닫혀** 몇 분 뒤 네이버가 살아나도 그날은 영영 복구되지 않는다.
@@ -851,14 +853,16 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     // → 30분 catch-up 이 재시도한다(scheduler.checkStockCatchup 의 slotNeedsCatchup 게이트).
     // 조건은 watchlist 와 무관한 **등록 종목·지수** 기준이다. LLM 이 종목을 하나도 안 냈거나
     // 심볼을 지어낸 경우(모델 잘못)를 장애로 오판하면 catch-up 이 매번 헛돈다.
+    // 지수는 조회에 실패해도 이름만 든 빈 줄로 남는다(fetchIndexHistory). 그래서 줄 수가 아니라
+    // **종가가 하나라도 있는 지수**를 센다 — 줄 수로 세면 이 판정이 영영 걸리지 않는다(2026-12-26).
     const quoteOutage =
       curated.source === "llm" &&
-      g.indices.length === 0 &&
+      ![...g.indexHistories.values()].some((points) => points.some((p) => p.close != null)) &&
       g.quotes.length > 0 &&
       g.quotes.every((q) => q.close == null);
     if (quoteOutage) {
       log.warn(
-        `증시 시세 인프라 전면 장애 의심 [${market}] — 지수 0건 / 등록 종목 ${g.quotes.length}건 전부 시세 없음 / ` +
+        `증시 시세 인프라 전면 장애 의심 [${market}] — 값 있는 지수 0건 / 등록 종목 ${g.quotes.length}건 전부 시세 없음 / ` +
           `관심 종목 조회 실패 ${verified?.lookupFailures ?? 0}건 → 알림 생략, 슬롯 ${slot} 열어둔 채 catch-up 대기`
       );
     }
@@ -875,7 +879,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       });
       return prev;
     }
-    store(snapshot, role);
+    store(quoteOutage ? { ...snapshot, quoteOutage: true } : snapshot, role);
 
     // ── 6. 알림 (stock_runs 원장으로 **슬롯×채널** 멱등) ──
     // 키가 (date, market) 뿐이던 시절엔 같은 날 두 번째 슬롯(예: 17:00)이 첫 슬롯의
