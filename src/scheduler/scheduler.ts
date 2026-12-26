@@ -1165,6 +1165,7 @@ export const __testing = {
   sleepGapMessage,
   formatDuration,
   attemptSucceededSince,
+  checkStockCatchup,
   CATCHUP_BACKOFF_BASE_MS,
   CATCHUP_BACKOFF_MAX_MS,
   LLM_QUEUE_WAIT_SCHEDULED_MS,

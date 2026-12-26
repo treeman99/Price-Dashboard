@@ -814,6 +814,8 @@ export interface StockSnapshot {
    * 런타임 검증이 없고, 이 필드 도입 이전 디스크 스냅샷에는 키가 없다. 읽는 쪽은 `?? []`.
    */
   positions?: StockPositionReview[];
+  /** 시세가 모두 실패해 메일을 미룬 회차면 true. 이 스냅샷은 '결산 완료'로 치지 않는다(stock.ts lastSettled). */
+  quoteOutage?: true;
   /** 포지션 점검의 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 지난 24시간이다. */
   pulseSince?: string;
   /** 이번 뉴스에 실리지 않은 거시·섹터 펄스(국내만, src/stock/unreported-pulses.ts). 실을 것이 없거나 예전 스냅샷이면 키가 없다. */

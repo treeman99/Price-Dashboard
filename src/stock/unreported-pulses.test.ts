@@ -161,7 +161,9 @@ let answer: string;
 const run = async () => answer;
 const restore = __setAgentQueryDepsForTest({ runClaude: run, runCodex: run, recordFallback: () => false, clearFallback: () => false });
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async () => new Response("[]")) as typeof fetch;
+// 국내 지수에는 값을 준다 — 시세가 하나도 없으면 전면 장애라 성공한 회차로 적히지 않는다(quote-outage.test.ts).
+globalThis.fetch = (async (url: unknown) =>
+  new Response(String(url).includes("/chart/domestic/index/") ? '[{"localDate":"20250102","closePrice":1000}]' : "[]")) as typeof fetch;
 after(() => {
   restore();
   globalThis.fetch = realFetch;
