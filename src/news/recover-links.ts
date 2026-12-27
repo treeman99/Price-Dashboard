@@ -57,11 +57,12 @@ export function sameOutlet(source: string, domain: string): boolean {
 }
 
 /** 기사 주소로 쓸 수 있는지(첫 화면·목록 화면 제외). */
-function isArticleUrl(url: string): boolean {
+export function isArticleUrl(url: string): boolean {
   try {
     const u = new URL(url);
     const path = u.pathname.replace(/\/+$/, "");
-    return path.length > 1 && !/articleList|\/(?:search|tag|category)(?:\/|$)|\/(?:news|newsroom|blog|press|articles|news-releases)$/i.test(path);
+    if (/^\d+$/.test(u.searchParams.get("page") ?? "")) return false; // 목록의 n쪽(etnews.com/news/section.html?page=5)
+    return path.length > 1 && !/articleList|\/section\.html$|\/(?:search|tag|category)(?:\/|$)|\/(?:news|newsroom|blog|press|articles|news-releases)$/i.test(path);
   } catch {
     return false;
   }
