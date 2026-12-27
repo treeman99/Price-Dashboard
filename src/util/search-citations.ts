@@ -34,21 +34,73 @@ export function parseSearchCitations(content: string): SearchCitation[] {
   return out;
 }
 
+/** 검색 요약 **본문에 적힌 일반 주소** 하나와, 그 검색 결과가 실제로 근거로 단 같은 사이트의 경유 주소들. */
+export interface WrittenUrl {
+  url: string;
+  /** 주소가 적힌 줄에 달린 출처. 가장 믿을 만하다. */
+  sameLine: string[];
+  /** 그 검색 결과의 나머지 같은 사이트 출처(주소 줄에 출처 번호가 없을 때 쓴다). */
+  sameResult: string[];
+}
+
+const PLAIN_URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g;
+const siteOf = (host: string): string => host.toLowerCase().replace(/^(?:www\d?|m)\./, "");
+
+/**
+ * 검색 결과 본문 1개 → 본문에 글자로 적힌 주소와 같은 사이트 출처의 짝.
+ *
+ * search_web 은 요약 모델이 쓴 글이다. 출처 목록의 경유 주소는 검색 엔진이 붙인 진짜 근거지만, 본문에 `URL: https://…` 로 적힌 주소는
+ * 요약 모델이 지어낸 것이 섞인다(2026-12-21~27 Gemini 뉴스: 본문 주소를 쓴 링크 36건 중 14건이 없는 페이지).
+ */
+export function parseWrittenUrls(content: string): WrittenUrl[] {
+  const sources = new Map<number, { site: string; url: string }>();
+  for (const m of content.matchAll(SOURCE_LINE_RE)) sources.set(Number(m[1]), { site: siteOf(m[2].trim()), url: m[3] });
+  if (!sources.size) return [];
+  const out: WrittenUrl[] = [];
+  for (const line of content.replace(SOURCE_LINE_RE, "").split("\n")) {
+    const cited = new Set([...line.matchAll(CITE_RE)].flatMap((m) => [...m[0].matchAll(/\d+/g)].map((n) => Number(n[0]))));
+    for (const m of line.matchAll(PLAIN_URL_RE)) {
+      const url = m[0].replace(/[.,;:*]+$/, "");
+      if (url.includes("/grounding-api-redirect/")) continue;
+      let site: string;
+      try {
+        site = siteOf(new URL(url).hostname);
+      } catch {
+        continue;
+      }
+      const mine = [...sources].filter(([, s]) => s.site === site);
+      if (!mine.length) continue;
+      out.push({
+        url,
+        sameLine: mine.filter(([n]) => cited.has(n)).map(([, s]) => s.url),
+        sameResult: mine.filter(([n]) => !cited.has(n)).map(([, s]) => s.url),
+      });
+    }
+  }
+  return out;
+}
+
 const store = new Map<string, SearchCitation[]>();
+const written = new Map<string, WrittenUrl[]>();
 
 /** 대화 기록(JSONL 원문)에서 검색 결과의 문장·출처 짝을 기억한다. 같은 이름표는 새 것으로 바꾼다. */
 export function rememberSearchCitations(label: string, transcriptJsonl: string): number {
   const all: SearchCitation[] = [];
+  const urls: WrittenUrl[] = [];
   for (const line of transcriptJsonl.split("\n")) {
     if (!line.includes("grounding-api-redirect")) continue;
     try {
       const content = (JSON.parse(line) as { content?: unknown }).content;
-      if (typeof content === "string") all.push(...parseSearchCitations(content));
+      if (typeof content === "string") {
+        all.push(...parseSearchCitations(content));
+        urls.push(...parseWrittenUrls(content));
+      }
     } catch {
       /* 깨진 줄은 건너뛴다 */
     }
   }
   store.set(label, all);
+  written.set(label, urls);
   return all.length;
 }
 
@@ -56,7 +108,13 @@ export function searchCitations(label: string): SearchCitation[] {
   return store.get(label) ?? [];
 }
 
+/** 그 호출의 검색 요약 본문에 적혀 있던 주소들. */
+export function writtenUrls(label: string): WrittenUrl[] {
+  return written.get(label) ?? [];
+}
+
 /** 테스트 전용. */
 export function __clearSearchCitationsForTest(): void {
   store.clear();
+  written.clear();
 }
