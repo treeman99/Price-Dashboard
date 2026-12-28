@@ -202,7 +202,7 @@ test("거시·섹터 펄스는 종목과 섞이지 않고 따로 묶인다", asy
   macro("2026-12-22 21:00", "거시소식");
   const p = (await brief("2026-12-23 08:00"))!;
   const block = p.slice(p.indexOf("[거시·섹터 실시간 취합]"), p.indexOf("작성 지침:\n- indices"));
-  has(block, "- [12-22 21:00 KST] 거시소식", "그대로 옮기지 말고");
+  has(block, "- [P1] [12-22 21:00 KST] 거시소식", "그대로 옮기지 말고");
   hasNot(block, "종목소식");
   hasNot(p.replace(block, ""), "거시소식");
 });
@@ -288,4 +288,15 @@ test("반복된 사건은 최신 문장 하나로 합치고, 방향이 바뀐 �
 test("거시 묶음 상한은 10이고, 평일 최대였던 5건은 그대로 실린다", () => {
   assert.equal(w.pulseNoteLines(distinct(5), w.MACRO_PULSE_NOTES).length, 5);
   assert.equal(w.pulseNoteLines(distinct(40), w.MACRO_PULSE_NOTES).length, 11);
+});
+
+test("거시 묶음의 이름표 Pn 은 그 줄의 펄스를 가리킨다 — 상한을 넘어 합치거나 생략해도", () => {
+  const few = w.labeledPulseNotes(distinct(3), 10);
+  assert.deepEqual(few.lines.map((l) => l.slice(0, 5)), ["[P1] ", "[P2] ", "[P3] "]);
+  assert.deepEqual(few.lines.map((l) => l.slice(5)), w.pulseNoteLines(distinct(3), 10));
+  const many = w.labeledPulseNotes(distinct(40), 10);
+  assert.equal(many.pulses.length, 10);
+  assert.equal(many.lines.length, 11);
+  assert.match(many.lines[10], /^※ 전체 40건/);
+  many.pulses.forEach((p, i) => assert.ok(many.lines[i].startsWith(`[P${i + 1}] `) && many.lines[i].includes(p.impact.headline)));
 });

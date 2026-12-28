@@ -2,12 +2,16 @@
 //
 // 거시 펄스는 프롬프트에 넣어도 본문에서 빠질 수 있다(2026-12-19~25 거시 펄스 29건 중 3건). 2026-12-25 사용자 결정으로 따로 보여 준다.
 //
-// ── '실렸는지'는 코드가 정한다 ──
-// 모델에게 표시를 시키지 않는다. 프롬프트가 바뀌면 브리핑 자체가 달라지고, 모델이 잘못 표시하면 소식이 조용히 사라진다.
-// 펄스 제목의 핵심 낱말이 뉴스 한 건의 '제목 + 문장 하나'에 거의 다 있을 때만 실린 것으로 본다. 애매하면 싣는다 —
+// ── '실렸는지'는 코드 규칙이나 확인된 모델 표시가 정한다 ──
+// 제목 비교만으로는 말이 다른 같은 소식을 놓쳤다("칩통제법 서명 거부"와 "수출통제법 서명 없이 발효 허용", 12-28 17:00).
+// 그래서 뉴스를 쓴 모델이 겹치는 펄스를 함께 표시한다(2026-12-28 사용자 결정). 둘 중 하나라도 실렸다고 하면 뺀다.
+// 표시가 틀리면 소식이 조용히 사라지므로 아래 readPulseMarks 가 확인한 것만 쓰고, 표시가 없으면 코드 규칙만으로 정한다.
+//
+// 코드 규칙: 펄스 제목의 핵심 낱말이 뉴스 한 건의 '제목 + 문장 하나'에 거의 다 있을 때만 실린 것으로 본다. 애매하면 싣는다 —
 // 뉴스와 한 번 겹치는 쪽이 빠뜨리는 쪽보다 낫다.
 //
 // 결말이 다르면 실린 것이 아니지만, 같은 사건을 펄스보다 **늦은** 뉴스가 다뤘으면 옛 소식이라 역시 뺀다(2026-12-28 사용자 결정).
+import { canonicalUrl } from "../report/merge.ts";
 import { fingerprint, isSimilarIssue, severityRank, tokenize } from "../../shared/pulse.ts";
 import { isRedirectUrl, unwrapRedirectParam } from "../../shared/redirect-url.ts";
 import { safeHref } from "../../shared/url.ts";
@@ -229,6 +233,59 @@ function sameStory(a: PulseAlertRecord, b: PulseAlertRecord): boolean {
 }
 const UNKNOWN_ISSUE = fingerprint(null, "");
 
+// ── 모델의 표시 ──
+
+type News = Pick<StockNewsItem, "title" | "summary" | "date"> & { link?: string | null };
+
+/** 모델이 낸 표시 원본과, 프롬프트의 [P1]… 이 가리키는 펄스. */
+export interface PulseMarks {
+  raw: unknown;
+  labeled: PulseAlertRecord[];
+}
+
+const brief = (v: unknown) => {
+  const s = (typeof v === "string" ? v : (JSON.stringify(v) ?? "없음")).replace(/\s+/g, " ");
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+};
+
+/**
+ * 표시를 확인한다. 쓸 수 있는 것은 펄스 id → 뉴스로, 버린 것은 이유와 함께 돌려준다.
+ * 뉴스는 거르기가 끝난 최종 목록에서 link 로 찾는다. 빠진 뉴스는 찾지 못하고, 같은 기사로 합쳐진 뉴스는 합쳐진 쪽을 찾는다.
+ */
+export function readPulseMarks<N extends News>(
+  { raw, labeled }: PulseMarks,
+  news: N[]
+): { marked: Map<number, N>; ignored: string[] } {
+  const marked = new Map<number, N>();
+  const ignored: string[] = [];
+  if (raw == null) return { marked, ignored };
+  if (!Array.isArray(raw)) return { marked, ignored: [`형식 오류(${brief(raw)})`] };
+  for (const m of raw as ({ pulse?: unknown; link?: unknown } | null)[]) {
+    const label = /^\[?P?(\d+)\]?$/i.exec(String(m?.pulse ?? "").trim())?.[1];
+    const url = typeof m?.link === "string" ? canonicalUrl(m.link) : null;
+    const pulse = label ? labeled[Number(label) - 1] : undefined;
+    const item = url ? news.find((n) => canonicalUrl(n.link) === url) : undefined;
+    if (!label || !url) ignored.push(`형식 오류(${brief(m)})`);
+    else if (!pulse) ignored.push(`P${label}(없는 펄스)`);
+    else if (!item) ignored.push(`P${label} ${pulse.impact.headline}(최종 뉴스에 없는 기사 ${brief(m?.link)})`);
+    else if (!sharesTopic(pulse.impact.headline, item))
+      ignored.push(`P${label} ${pulse.impact.headline}(겹치는 핵심어 부족: 뉴스 "${item.title}")`);
+    else marked.set(pulse.id, item);
+  }
+  return { marked, ignored };
+}
+
+/**
+ * 명백히 엉뚱한 뉴스를 가리켰는지만 본다: 제목의 핵심어가 뉴스에 둘은 있어야 한다. 더 따지면 표현만 다른 짝까지 막는다.
+ * 하나로는 '중국'·'반도체' 같은 말 때문에 거의 거르지 못한다(지난 펄스×뉴스 무작위 짝에서 하나 이상 34%, 둘 이상 11%.
+ * "칩통제법 서명 거부"와 "수출통제법 서명 없이 발효 허용"은 다섯이 겹친다).
+ */
+function sharesTopic(headline: string, news: News): boolean {
+  const text = squash(`${news.title} ${news.summary}`);
+  const words = wordsOf(headline);
+  return words.filter((w) => contains(text, w)).length >= Math.min(2, words.length || 1);
+}
+
 // ── 표시할 내용 ──
 
 /** 한국 시각 "HH:mm". 브리핑 날짜와 다른 날이면 "MM-DD HH:mm". */
@@ -263,15 +320,26 @@ function sourceOf(r: PulseAlertRecord): { source: string; link: string | null } 
   return { source: sources[0]?.origin ?? "", link: null };
 }
 
+export interface MacroPulseReview {
+  picked: UnreportedPulses | null;
+  /** 코드 규칙으로 뺀 펄스 제목. */
+  byRule: string[];
+  /** 코드 규칙은 못 잡고 모델 표시로 뺀 펄스와 그 뉴스 제목. */
+  byMark: { pulse: string; news: string }[];
+  ignored: string[];
+}
+
 /**
  * 뉴스에 실리지 않은 거시·섹터 펄스. 더 늦은 뉴스가 뒤집은 옛 소식도 뺀다. 실을 것이 없으면 null 이고 화면·메일은 칸을 그리지 않는다.
  * 같은 사건은 최신 것 하나로 모은 **뒤에** 뉴스와 견준다 — 앞 소식만 실리고 뒤집힌 소식이 빠졌으면 최신 것이 나와야 한다.
  */
-export function pickUnreportedPulses(
+export function reviewMacroPulses(
   macroNewestFirst: PulseAlertRecord[],
-  news: Pick<StockNewsItem, "title" | "summary" | "date">[],
-  briefingDate: string
-): UnreportedPulses | null {
+  news: News[],
+  briefingDate: string,
+  marks: PulseMarks = { raw: null, labeled: [] }
+): MacroPulseReview {
+  const { marked, ignored } = readPulseMarks(marks, news);
   const stories: { latest: PulseAlertRecord; severity: number }[] = [];
   for (const r of macroNewestFirst) {
     if (!r.impact.headline || r.impact.headline.includes(PULSE_REDACTED)) continue;
@@ -279,17 +347,24 @@ export function pickUnreportedPulses(
     if (story) story.severity = Math.max(story.severity, severityRank(r.impact.severity));
     else stories.push({ latest: r, severity: severityRank(r.impact.severity) });
   }
+  const latestIds = new Set(stories.map((s) => s.latest.id));
+  for (const r of macroNewestFirst)
+    if (marked.has(r.id) && !latestIds.has(r.id)) ignored.push(`${r.impact.headline}(더 새 펄스가 있거나 가려진 제목)`);
+  const byRule: string[] = [];
+  const byMark: MacroPulseReview["byMark"] = [];
+  const missing = stories.filter(({ latest }) => {
+    const { headline } = latest.impact;
+    // 브리핑보다 뒤인 날짜는 모델이 잘못 적은 것이라 앞뒤를 따지는 데 쓰지 않는다.
+    const covered = news.some((n) => isReportedBy(headline, n) || (n.date <= briefingDate && isSupersededBy(latest, n)));
+    // 표시도 같은 사건의 최신 펄스에 붙은 것만 쓴다. 앞 소식만 실렸으면 최신 소식은 나와야 한다.
+    const by = marked.get(latest.id);
+    if (covered) byRule.push(headline);
+    else if (by) byMark.push({ pulse: headline, news: by.title });
+    return !covered && !by;
+  });
   // 안정 정렬이라 중요도가 같으면 최신 순서가 유지된다.
-  const missing = stories
-    .filter(
-      ({ latest }) =>
-        !news.some(
-          // 브리핑보다 뒤인 날짜는 모델이 잘못 적은 것이라 앞뒤를 따지는 데 쓰지 않는다.
-          (n) => isReportedBy(latest.impact.headline, n) || (n.date <= briefingDate && isSupersededBy(latest, n))
-        )
-    )
-    .sort((a, b) => b.severity - a.severity);
-  if (!missing.length) return null;
+  missing.sort((a, b) => b.severity - a.severity);
+  if (!missing.length) return { picked: null, byRule, byMark, ignored };
 
   const items = missing.slice(0, UNREPORTED_PULSE_MAX).map(
     ({ latest }): UnreportedPulse => ({
@@ -299,5 +374,5 @@ export function pickUnreportedPulses(
       ...sourceOf(latest),
     })
   );
-  return { items, more: missing.length - items.length };
+  return { picked: { items, more: missing.length - items.length }, byRule, byMark, ignored };
 }

@@ -16,7 +16,7 @@ const { db } = await import("../db/index.ts");
 const repo = await import("../db/repo.ts");
 const { refreshStock, getStockSnapshot } = await import("./stock.ts");
 const { PULSE_REDACTED } = await import("./pulse-prompt.ts");
-const { isReportedBy, isSupersededBy, pickUnreportedPulses } = await import("./unreported-pulses.ts");
+const { isReportedBy, isSupersededBy, readPulseMarks, reviewMacroPulses } = await import("./unreported-pulses.ts");
 
 const DAY = "2026-12-23";
 const SRC: PulseSource = { title: "기사", origin: "가상통신", url: "https://example.com/a", publishedAt: null };
@@ -35,7 +35,7 @@ function rec(kst: string, headline: string, over: Partial<PulseImpact> = {}, iss
 }
 const news = (title: string, summary = "", date = DAY) => ({ title, summary, date });
 type News = ReturnType<typeof news>;
-const pick = (list: PulseAlertRecord[], n: News[] = []) => pickUnreportedPulses(list, n, DAY);
+const pick = (list: PulseAlertRecord[], n: News[] = []) => reviewMacroPulses(list, n, DAY).picked;
 const heads = (list: PulseAlertRecord[], n: News[] = []) => pick(list, n)?.items.map((p) => p.headline) ?? [];
 
 const MINERAL = "예시국, 가상 광물 수출 허가제 도입 검토";
@@ -242,6 +242,71 @@ test("날짜 비교는 한국 시각으로 한다(자정 앞뒤)", () => {
   assert.ok(!overtaken(SIGN, news(NO_SIGN), `${DAY} 00:01`));
 });
 
+// ── 모델의 표시 ──
+
+// 12-28 17:00 회차에서 겹쳐 실린 짝(펄스 377 과 뉴스 4번)을 지어낸 이름으로 옮긴 것.
+const ALLOW = "홍길동, 대중 반도체 수출통제법 서명 없이 발효 허용";
+const link = (n: number) => `https://news.example.com/a/${n}`;
+const linked = (n: number, title: string, summary = "") => ({ ...news(title, summary), link: link(n) });
+const REFUSED = linked(4, "홍길동 칩통제법 서명 거부에도…반도체 긴장 여전", "법은 내년 1월 1일 서명 없이 성립할 전망이다.");
+const OTHER = linked(5, "가상항만 물동량 증가", "화물이 늘었다.");
+const review = (list: PulseAlertRecord[], n: News[], raw: unknown) => reviewMacroPulses(list, n, DAY, { raw, labeled: list });
+
+test("★ 말이 달라 코드가 놓친 같은 소식을 모델 표시로 뺀다", () => {
+  const p = [rec("08:01", ALLOW)];
+  assert.deepEqual(heads(p, [OTHER, REFUSED]), [ALLOW], "코드 규칙만으로는 실린다");
+  const r = review(p, [OTHER, REFUSED], [{ pulse: "P1", link: link(4) }]);
+  assert.equal(r.picked, null);
+  assert.deepEqual(r.byMark, [{ pulse: ALLOW, news: REFUSED.title }]);
+  assert.deepEqual(r.ignored, []);
+  // 이름표의 모양과 추적 매개변수는 가리지 않는다.
+  for (const pulse of ["[P1]", "p1", 1, "1"]) assert.equal(review(p, [REFUSED], [{ pulse, link: `${link(4)}?utm_source=x` }]).picked, null);
+});
+
+test("표시가 없으면 코드 규칙만으로 정한다", () => {
+  for (const raw of [undefined, null, []]) {
+    const r = review([rec("15:01", ALLOW), rec("12:01", RATE)], [REFUSED, linked(6, RATE)], raw);
+    assert.deepEqual(r.picked?.items.map((x) => x.headline), [ALLOW]);
+    assert.deepEqual([r.byRule, r.byMark, r.ignored], [[RATE], [], []]);
+  }
+});
+
+test("★ 틀린 표시는 이유를 남기고 무시한다 — 펄스는 실린다", () => {
+  const p = [rec("08:01", ALLOW)];
+  const cases: [string, unknown, RegExp][] = [
+    ["최종 뉴스에 없는 기사(거르기로 빠짐·지어낸 주소)", [{ pulse: "P1", link: link(99) }], /최종 뉴스에 없는 기사/],
+    ["없는 펄스", [{ pulse: "P2", link: link(4) }], /P2\(없는 펄스\)/],
+    ["P0", [{ pulse: "P0", link: link(4) }], /없는 펄스/],
+    ["엉뚱한 뉴스", [{ pulse: "P1", link: link(5) }], /겹치는 핵심어 부족/],
+    ["배열이 아님", { P1: link(4) }, /형식 오류/],
+    ["문자열", "형식 깨짐", /형식 오류/],
+    ["빈 항목", [null], /형식 오류/],
+    ["link 없음", [{ pulse: "P1", link: null }], /형식 오류/],
+    ["link 가 순번", [{ pulse: "P1", link: 4 }], /형식 오류/],
+    ["펄스 이름표 없음", [{ link: link(4) }], /형식 오류/],
+  ];
+  for (const [name, raw, why] of cases) {
+    const r = review(p, [REFUSED, OTHER], raw);
+    assert.deepEqual(r.picked?.items.map((x) => x.headline), [ALLOW], name);
+    assert.equal(r.ignored.length, 1, name);
+    assert.match(r.ignored[0], why, name);
+  }
+  // 틀린 표시가 섞여도 올바른 표시는 쓴다.
+  assert.equal(review(p, [REFUSED], [null, { pulse: "P9", link: link(4) }, { pulse: "P1", link: link(4) }]).picked, null);
+});
+
+test("link 없는 뉴스는 가리킬 수 없다", () => {
+  const { marked } = readPulseMarks({ raw: [{ pulse: "P1", link: "" }], labeled: [rec("08:01", ALLOW)] }, [{ ...REFUSED, link: null }]);
+  assert.equal(marked.size, 0);
+});
+
+test("★ 같은 사건은 최신 펄스에 붙은 표시만 쓴다 — 앞 소식만 실렸으면 최신 소식이 나온다", () => {
+  const p = [rec("15:01", ALLOW, {}, "chip-act-sign"), rec("09:01", "홍길동, 수출통제법 서명에 두고 보자", {}, "chip-act-sign")];
+  const r = review(p, [REFUSED], [{ pulse: "P2", link: link(4) }]);
+  assert.deepEqual(r.picked?.items.map((x) => x.headline), [ALLOW]);
+  assert.match(r.ignored[0], /더 새 펄스/);
+});
+
 // ── 브리핑 끝까지 ──
 
 let answer: string;
@@ -287,6 +352,93 @@ test("국내 브리핑: 뉴스에 없는 것만 저장 파일에 남고, 이미 
   assert.deepEqual(s.unreportedPulses?.items.map((p) => p.headline), [MINERAL]);
   assert.deepEqual(getStockSnapshot("kr")?.unreportedPulses, s.unreportedPulses);
   assert.ok(!("unreportedPulses" in (await brief(`${DAY} 17:00`))));
+});
+
+/** 뉴스 목록과 표시를 직접 정한 응답. */
+const marked = (items: { title: string; summary?: string; link: string | null }[], pulseNews?: unknown) =>
+  JSON.stringify({
+    indices: [], analyses: [], watchlist: [], positions: [], notes: null,
+    news: items.map((n) => ({ source: "가상일보", date: DAY, summary: "요약", bucket: "수급", ...n })),
+    ...(pulseNews === undefined ? {} : { pulseNews }),
+  });
+const shown = (s: { unreportedPulses?: { items: { headline: string }[] } }) => s.unreportedPulses?.items.map((p) => p.headline) ?? [];
+
+test("★ 브리핑 끝까지: 확인된 표시로 빼고, 표시는 저장하지 않으며, 이유를 로그 한 줄에 남긴다", async () => {
+  store(`${DAY} 07:01`, rec("07:01", MINERAL));
+  store(`${DAY} 07:02`, rec("07:02", ALLOW));
+  answer = marked([OTHER, REFUSED], [{ pulse: "P1", link: link(4) }, { pulse: "P2", link: link(5) }]);
+  const lines: string[] = [];
+  const spy = mock.method(console, "log", (...a: unknown[]) => void lines.push(a.join(" ")));
+  const s = await brief(`${DAY} 08:00`);
+  spy.mock.restore();
+  assert.deepEqual(shown(s), [MINERAL]);
+  assert.ok(!("pulseNews" in s) && !("pulseNews" in getStockSnapshot("kr")!));
+  const line = lines.filter((l) => l.includes(`증시 뉴스에 없는 거시 펄스 [kr] ${DAY} 슬롯 08:00 — 읽은 2건 중 1건 표시`));
+  assert.equal(line.length, 1);
+  assert.ok(line[0].includes(`모델 표시로 뺌 1건: ${ALLOW} → 뉴스 "${REFUSED.title}"`));
+  assert.match(line[0], /코드 규칙으로 뺌 0건 \| .*무시한 표시 1건: P2 예시국/);
+});
+
+test("★ 거르기로 뉴스가 빠지거나 합쳐져 순서가 밀려도 다른 뉴스를 가리키지 않는다", async () => {
+  const promo = { title: "홍보 글", link: "https://thecompanychronicle.com/x" };
+  const run1 = async (items: Parameters<typeof marked>[0], to: string) => {
+    db().exec("DELETE FROM stock_pulse_alerts; DELETE FROM stock_briefings; DELETE FROM stock_runs");
+    store(`${DAY} 07:02`, rec("07:02", ALLOW));
+    answer = marked(items, [{ pulse: "P1", link: to }]);
+    return brief(`${DAY} 08:00`);
+  };
+  // 앞의 두 건이 빠져 4번째 뉴스가 2번째가 됐다.
+  const moved = await run1([promo, OTHER, { ...OTHER, title: "같은 기사" }, REFUSED], link(4));
+  assert.equal(moved.news.length, 2);
+  assert.deepEqual(shown(moved), []);
+  // 가리킨 뉴스가 홍보성 사이트라 빠졌다.
+  const gone = await run1([{ ...REFUSED, link: promo.link }, OTHER], promo.link);
+  assert.deepEqual(shown(gone), [ALLOW]);
+  // 날짜가 없어 빠졌다.
+  const undated = await run1([{ ...REFUSED, date: "어제" } as typeof REFUSED, OTHER], link(4));
+  assert.deepEqual(shown(undated), [ALLOW]);
+  // 같은 기사로 합쳐졌으면 내용은 남은 뉴스의 요약에 있다.
+  const merged = await run1([{ ...OTHER, link: link(4) }, REFUSED], link(4));
+  assert.equal(merged.news.length, 1);
+  assert.deepEqual(shown(merged), []);
+});
+
+test("★ 표시 칸의 형식이 깨져도 브리핑은 나간다", async () => {
+  store(`${DAY} 07:02`, rec("07:02", ALLOW));
+  const ok = marked([REFUSED]);
+  for (const tail of [',\n"pulseNews":[{"pulse":"P1","link":}', ',"pulseNews":[{"pulse":"P1","link":"https://a.b"}', ',"pulseNews": P1}', ',"pulseNews":{"P1":4}}', '\n"pulseNews":[]}', ',"pulseNews":"없음"}']) {
+    for (const t of ["stock_briefings", "stock_runs"]) db().exec(`DELETE FROM ${t}`);
+    answer = ok.slice(0, -1) + tail;
+    const s = await brief(`${DAY} 08:00`);
+    assert.equal(s.source, "llm", tail);
+    assert.equal(s.news.length, 1, tail);
+    assert.deepEqual(shown(s), [ALLOW], tail);
+  }
+});
+
+test("★ 거시 펄스가 없는 국내 회차와 미국 브리핑은 지시문과 출력이 그대로다", async () => {
+  const prompts: string[] = [];
+  const undo = __setAgentQueryDepsForTest({ runClaude: async (p: string) => (prompts.push(p), answer) });
+  try {
+    answer = marked([OTHER], [{ pulse: "P1", link: link(5) }]); // 시키지 않은 칸을 지어내도 버린다
+    const none = await brief(`${DAY} 08:00`);
+    assert.ok(!("pulseNews" in none) && !("unreportedPulses" in none));
+    store(`${DAY} 16:01`, rec("16:01", ALLOW));
+    const us = await brief(`${DAY} 17:00`, "us");
+    assert.ok(!("pulseNews" in us) && !("unreportedPulses" in us));
+    for (const p of prompts) {
+      assert.doesNotMatch(p, /pulseNews|P번호|\[P1\]/);
+      assert.ok(p.endsWith('"notes":string|null}'));
+    }
+    await brief(`${DAY} 17:00`);
+    assert.match(prompts[2], /- \[P1\] .*발효 허용/);
+    assert.ok(prompts[2].endsWith('"notes":string|null,\n"pulseNews":[{"pulse":"P1","link":string}]}'));
+    // 표시 칸과 이름표를 떼면 예전 지시문과 같다.
+    const plain = prompts[2].replace(/\n- pulseNews\[\][\s\S]*?하지 마라\.(?=\n\n출력 형식)/, "").replace(/,\n"pulseNews":.*\]\}$/, "}").replace("[P1] ", "");
+    assert.doesNotMatch(plain, /pulseNews|P번호|\[P1\]/);
+  } finally {
+    undo();
+  }
 });
 
 test("종목 펄스는 이 칸에 넣지 않는다", async () => {
