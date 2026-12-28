@@ -515,7 +515,7 @@ test("고정 모델은 한도·로그인 문제여도 바꾸지 않는다(보고
   };
   for (const [options, extra] of [
     [claudeOptions, { strictModel: true }],
-    [{ model: "claude-fable-5-1" } as Omit<Options, "abortController">, {}],
+    [{ model: "claude-fable-5-2" } as Omit<Options, "abortController">, {}],
   ] as const) {
     const fake = withFakeDeps(limited);
     try {

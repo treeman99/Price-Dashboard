@@ -68,7 +68,7 @@ test("대체 모델은 서로 다른 제공자이고 선택지 안에 있다", (
 });
 
 test("목록에 없는 모델(로또의 고정 모델 등)은 대체 모델이 없다", () => {
-  assert.equal(fallbackModelFor("claude-fable-5-1"), null);
+  assert.equal(fallbackModelFor("claude-fable-5-2"), null);
   assert.equal(fallbackModelFor("gemini-helium-high"), null);
   assert.equal(fallbackModelFor(""), null);
 });
