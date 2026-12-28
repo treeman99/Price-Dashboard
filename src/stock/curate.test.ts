@@ -184,7 +184,8 @@ test("buildPrompt — 메모 지침은 모든 브리핑에 한 번씩 있고, �
     assert.equal(p.split("- notes:").length, 2, label);
     const [keep, drop] = notes(p).split("· 적지 않을 것:");
     assert.match(keep, /다음 일정, 확인하지 못한 내용.*수치가 서로 다른 이유.*검색 요약에 기댄 내용/, label);
-    assert.match(keep, /확인하지 못한 내용은 꼭 적는다/, label);
+    assert.match(keep, /두세 문장\(400자 안\).*나열하지 마라/, label);
+    assert.match(keep, /확인하지 못한 내용은 꼭 적는다.*본문에 이미 있는 말부터 줄인다/, label);
     assert.match(drop, /도구를 몇 번.*지시를 지켰는지 어겼는지.*오류 없이 끝났는지/, label);
     // 확인하지 못한 내용이 '적지 않을 것'에 섞이면 모델이 숨길 수 있다.
     assert.doesNotMatch(drop, /확인|찾지 못/, label);
