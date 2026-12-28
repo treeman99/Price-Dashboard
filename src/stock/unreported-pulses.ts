@@ -6,6 +6,8 @@
 // 모델에게 표시를 시키지 않는다. 프롬프트가 바뀌면 브리핑 자체가 달라지고, 모델이 잘못 표시하면 소식이 조용히 사라진다.
 // 펄스 제목의 핵심 낱말이 뉴스 한 건의 '제목 + 문장 하나'에 거의 다 있을 때만 실린 것으로 본다. 애매하면 싣는다 —
 // 뉴스와 한 번 겹치는 쪽이 빠뜨리는 쪽보다 낫다.
+//
+// 결말이 다르면 실린 것이 아니지만, 같은 사건을 펄스보다 **늦은** 뉴스가 다뤘으면 옛 소식이라 역시 뺀다(2026-12-28 사용자 결정).
 import { fingerprint, isSimilarIssue, severityRank, tokenize } from "../../shared/pulse.ts";
 import { isRedirectUrl, unwrapRedirectParam } from "../../shared/redirect-url.ts";
 import { safeHref } from "../../shared/url.ts";
@@ -14,6 +16,9 @@ import type { PulseAlertRecord, StockNewsItem, UnreportedPulse, UnreportedPulses
 
 /** 칸에 싣는 최대 건수(2026-12-25 사용자 결정). */
 export const UNREPORTED_PULSE_MAX = 3;
+
+const KST_MS = 9 * 3_600_000;
+const kstIso = (iso: string) => new Date(Date.parse(iso) + KST_MS).toISOString();
 
 /** 이 비율을 **넘게** 겹쳐야 실린 것으로 본다. 핵심 낱말 5개까지는 전부, 6개부터는 하나까지 빠져도 된다. */
 const COVERED_RATIO = 0.8;
@@ -118,6 +123,93 @@ export function isReportedBy(headline: string, news: Pick<StockNewsItem, "title"
   return titles.some(says) || sentencesOf(news.summary).map(squash).some((s) => says(s) || led.some((t) => says(t + s)));
 }
 
+// ── 더 늦은 뉴스가 뒤집은 옛 펄스 ──
+//
+// 12-28 08:00 회차: 뉴스는 "서명도, 거부권도 행사 않겠다"인데 칸에는 사흘 전 펄스 "서명할 것"이 실려 한 메일이 서로 어긋났다.
+// 여기서는 결말을 뺀 나머지(누가·무엇을)로 같은 사건인지 보고, 뉴스가 더 늦을 때만 뺀다. 확실하지 않으면 싣는다.
+
+/** 일의 단계나 결말. 이것만 다르면 같은 사건의 앞뒤 소식이다. */
+const OUTCOME =
+  /^(거부권?|부결|무산|철회|취소|번복|부인|불발|폐기|결렬|중단|보류|유보|연기|재?검토|예고|시사|임박|초읽기|잠정|합의|타결|통과|승인|확정|허용|방침|계획|추진|착수|돌입|강행|표결|처리|상정|서명|행사|부과|유예|시행|발효|결정|여부|미정|두고|보자|가능성|않.*|없이|최종|공식|전격|결국|끝내|오늘|내일|대통령|속보|단독|상보|종합)$/;
+/** "서명할"·"인상키로"의 활용 꼬리. */
+const VERB_TAIL = /(할|하기|하겠다|하지|키로|한|될|되지|됐다|된|않기)$/;
+const stem = (w: string) => (w.length > 2 ? w.replace(VERB_TAIL, "") : w);
+/** 한 자리에서 하나로 정해지는 결정. "인상 예고"의 결말이 "동결"일 수 있다. */
+const RATE_MOVE = /^(인상|인하|동결)$/;
+/** 일이 얼마나 정해졌는가: 0 미정, 1 예고, 2 확정(철회·부결 포함). */
+function stageOf(lead: string): number {
+  if (/여부|두고\s?보|미정|즉답|불투명|앞둬|앞두|앞둔|예정|전망|검토|고심|촉각/.test(lead)) return 0;
+  if (/부결|무산|철회|취소|불발|폐기|결렬|중단|보류|유보|유예/.test(lead)) return 2;
+  return /예고|계획|방침|시사|임박|추진|초읽기|가능성|[가-힣] 것/.test(lead) ? 1 : 2;
+}
+/** 앞선 발표를 바꿨다고 밝히는 말. */
+const CHANGED = /번복|뒤집|바꾼|바꿨|바꿔|선회|돌아섰|돌아선|철회/;
+/** "사흘 만에"처럼 바꾸기 전 발표가 같은 날의 것이 아니라는 말. */
+const DAYS_AGO = /(이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|일주일|한\s?달|\d+\s?(일|주|개월|달))\s?만에/;
+const NEGATIVE = /거부|부결|무산|철회|취소|불발|폐기|결렬|중단|보류|유보|유예|연기|반대|않|없이/;
+
+/** 제목의 첫 토막. "[속보]" 같은 머리표는 뗀다. */
+const leadOf = (title: string) => title.replace(/^\s*(\[[^\]]*\]\s*)+/, "").split(CLAUSE)[0];
+
+/** 같은 단위의 숫자가 서로 다르면 다른 회차·다른 달의 일이다. 한쪽에만 있으면 생략한 세부로 본다. */
+function numbersConflict(a: string, b: string): boolean {
+  const byUnit = (s: string) => {
+    const units = new Map<string, Set<string>>();
+    for (const [, n, unit] of s.matchAll(/(\d[\d.,]*)\s*(%|개월|분기|차|호|월|일|년|조|억|만|대)?/g))
+      units.set(unit ?? "", (units.get(unit ?? "") ?? new Set()).add(n));
+    return units;
+  };
+  const B = byUnit(b);
+  return [...byUnit(a)].some(([unit, ns]) => B.has(unit) && ![...ns].some((n) => B.get(unit)!.has(n)));
+}
+
+/** 뉴스 제목이 펄스와 같은 주어의 같은 일을 다루는가. 결말은 보지 않는다. */
+function isSameEvent(pulseLead: string, newsLead: string): boolean {
+  const wordsIn = (s: string) => wordsOf(s).filter((w) => !/^\d/.test(w)).map(stem);
+  const core = wordsIn(pulseLead).filter((w) => !OUTCOME.test(w));
+  const words = wordsIn(newsLead);
+  // 주어까지 셋은 맞아야 한다. 뉴스의 주어(첫 낱말)가 다르면 그 일에 대한 다른 쪽의 반응이다.
+  if (core.length < 3 || !words.length || !contains(words[0], core[0])) return false;
+  const text = squash(newsLead);
+  const has = (w: string) => contains(text, w) || (RATE_MOVE.test(w) && words.some((x) => RATE_MOVE.test(x)));
+  if (!core.every(has) || numbersConflict(pulseLead, newsLead)) return false;
+  // 뉴스 제목에 펄스에 없던 내용이 하나라도 있으면 다른 일일 수 있다("서명" 뒤의 "예외 승인").
+  return words.every((w) => OUTCOME.test(w) || RATE_MOVE.test(w) || core.some((c) => contains(w, c) || contains(c, w)));
+}
+
+/**
+ * 같은 날 뉴스가 펄스 뒤에 나왔다는 근거. 뉴스에는 날짜만 있어 앞뒤를 알 수 없으므로, 본문이 **펄스와 같은 입장**을
+ * 바꿨다고 밝힐 때만 인정한다. 바꾼 것이 며칠 전 발표면 오늘 펄스는 그 뒤의 새 소식일 수 있다.
+ */
+function saysItChanged(pulseLead: string, day: number, summary: string): boolean {
+  if (CHANGED.test(pulseLead)) return false;
+  const [, ...topic] = wordsOf(pulseLead).filter((w) => !/^\d/.test(w)).map(stem);
+  return sentencesOf(summary).some((s) => {
+    const at = s.search(CHANGED);
+    if (at < 0 || DAYS_AGO.test(s)) return false;
+    const before = s.slice(0, at);
+    const dates = [...before.matchAll(/(\d{1,2})일/g)].map((m) => Number(m[1]));
+    if (dates.some((d) => d !== day)) return false;
+    return NEGATIVE.test(before) === NEGATIVE.test(pulseLead) && topic.some((w) => contains(squash(before), w));
+  });
+}
+
+/** 이 뉴스가 펄스와 같은 사건의 더 늦은 소식인가. */
+export function isSupersededBy(
+  pulse: PulseAlertRecord,
+  news: Pick<StockNewsItem, "title" | "summary" | "date">
+): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(news.date)) return false;
+  const pulseDate = kstIso(pulse.createdAt).slice(0, 10);
+  if (news.date < pulseDate) return false;
+  const pulseLead = leadOf(pulse.impact.headline);
+  const newsLead = leadOf(news.title);
+  if (!isSameEvent(pulseLead, newsLead)) return false;
+  if (news.date === pulseDate) return saysItChanged(pulseLead, Number(pulseDate.slice(8)), news.summary);
+  // 하루 늦게 나온 기사가 펄스 앞의 상태를 전하는 일이 있다. 펄스보다 덜 정해진 상태를 전하는 뉴스로는 빼지 않는다.
+  return stageOf(newsLead) >= stageOf(pulseLead);
+}
+
 // ── 같은 사건 묶기 ──
 
 /** 두 지문이 겹치는 정도(0~1). 지문은 'MACRO:' 뒤에 사건의 핵심어를 이은 것이다. */
@@ -139,11 +231,9 @@ const UNKNOWN_ISSUE = fingerprint(null, "");
 
 // ── 표시할 내용 ──
 
-const KST_MS = 9 * 3_600_000;
-
 /** 한국 시각 "HH:mm". 브리핑 날짜와 다른 날이면 "MM-DD HH:mm". */
 function pulseClock(iso: string, briefingDate: string): string {
-  const kst = new Date(Date.parse(iso) + KST_MS).toISOString();
+  const kst = kstIso(iso);
   return kst.slice(0, 10) === briefingDate ? kst.slice(11, 16) : `${kst.slice(5, 10)} ${kst.slice(11, 16)}`;
 }
 
@@ -174,12 +264,12 @@ function sourceOf(r: PulseAlertRecord): { source: string; link: string | null } 
 }
 
 /**
- * 뉴스에 실리지 않은 거시·섹터 펄스. 실을 것이 없으면 null 이고 화면·메일은 칸을 그리지 않는다.
+ * 뉴스에 실리지 않은 거시·섹터 펄스. 더 늦은 뉴스가 뒤집은 옛 소식도 뺀다. 실을 것이 없으면 null 이고 화면·메일은 칸을 그리지 않는다.
  * 같은 사건은 최신 것 하나로 모은 **뒤에** 뉴스와 견준다 — 앞 소식만 실리고 뒤집힌 소식이 빠졌으면 최신 것이 나와야 한다.
  */
 export function pickUnreportedPulses(
   macroNewestFirst: PulseAlertRecord[],
-  news: Pick<StockNewsItem, "title" | "summary">[],
+  news: Pick<StockNewsItem, "title" | "summary" | "date">[],
   briefingDate: string
 ): UnreportedPulses | null {
   const stories: { latest: PulseAlertRecord; severity: number }[] = [];
@@ -191,7 +281,13 @@ export function pickUnreportedPulses(
   }
   // 안정 정렬이라 중요도가 같으면 최신 순서가 유지된다.
   const missing = stories
-    .filter((s) => !news.some((n) => isReportedBy(s.latest.impact.headline, n)))
+    .filter(
+      ({ latest }) =>
+        !news.some(
+          // 브리핑보다 뒤인 날짜는 모델이 잘못 적은 것이라 앞뒤를 따지는 데 쓰지 않는다.
+          (n) => isReportedBy(latest.impact.headline, n) || (n.date <= briefingDate && isSupersededBy(latest, n))
+        )
+    )
     .sort((a, b) => b.severity - a.severity);
   if (!missing.length) return null;
 

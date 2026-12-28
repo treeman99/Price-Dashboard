@@ -16,7 +16,7 @@ const { db } = await import("../db/index.ts");
 const repo = await import("../db/repo.ts");
 const { refreshStock, getStockSnapshot } = await import("./stock.ts");
 const { PULSE_REDACTED } = await import("./pulse-prompt.ts");
-const { isReportedBy, pickUnreportedPulses } = await import("./unreported-pulses.ts");
+const { isReportedBy, isSupersededBy, pickUnreportedPulses } = await import("./unreported-pulses.ts");
 
 const DAY = "2026-12-23";
 const SRC: PulseSource = { title: "기사", origin: "가상통신", url: "https://example.com/a", publishedAt: null };
@@ -33,9 +33,10 @@ function rec(kst: string, headline: string, over: Partial<PulseImpact> = {}, iss
     },
   };
 }
-const news = (title: string, summary = "") => ({ title, summary });
-const pick = (list: PulseAlertRecord[], n: { title: string; summary: string }[] = []) => pickUnreportedPulses(list, n, DAY);
-const heads = (list: PulseAlertRecord[], n: { title: string; summary: string }[] = []) => pick(list, n)?.items.map((p) => p.headline) ?? [];
+const news = (title: string, summary = "", date = DAY) => ({ title, summary, date });
+type News = ReturnType<typeof news>;
+const pick = (list: PulseAlertRecord[], n: News[] = []) => pickUnreportedPulses(list, n, DAY);
+const heads = (list: PulseAlertRecord[], n: News[] = []) => pick(list, n)?.items.map((p) => p.headline) ?? [];
 
 const MINERAL = "예시국, 가상 광물 수출 허가제 도입 검토";
 const RATE = "예시은행, 기준금리 0.25%포인트 인상";
@@ -153,6 +154,92 @@ test("설명은 저장된 근거의 첫 내용 문장이다 — 보도 사실만
   assert.equal(of("가상통신은 예시국이 S.6088 법을 통과시켰다고 보도했다. 다음."), "가상통신은 예시국이 S.6088 법을 통과시켰다고 보도했다.");
   assert.equal(of("가상통신이 보도했다."), "가상통신이 보도했다.");
   assert.equal(of("가".repeat(300)).length, 200);
+});
+
+// ── 더 늦은 뉴스가 뒤집은 옛 펄스 ──
+
+const SIGN = "홍길동 \"대중 칩 수출통제법 서명할 것\"…거부권 가능성 후퇴";
+const NO_SIGN = "홍길동 \"대중 반도체 수출통제법 서명도, 거부권도 행사 않겠다\"…법률 제정 허용";
+/** 펄스는 브리핑 전날(12-22) 05:01, 뉴스는 기본이 브리핑 당일이다. */
+const overtaken = (headline: string, n: News, kst = "2026-12-22 05:01") => isSupersededBy(rec(kst, headline), n);
+
+test("★ 2026-12-28 08:00 재현: 서명 예고 펄스는 입장을 바꾼 더 늦은 뉴스가 있으면 싣지 않는다", () => {
+  const n = news(NO_SIGN, "홍길동 대통령이 서명하지 않되 거부권도 쓰지 않겠다고 밝혔다. 20일의 서명 예고를 사흘 만에 바꾼 것이다.");
+  assert.equal(pick([rec("2026-12-20 05:01", SIGN)], [n]), null);
+  // 뒤집었다는 설명이 없어도 날짜가 늦으면 같다.
+  assert.equal(pick([rec("2026-12-20 05:01", SIGN)], [news(NO_SIGN)]), null);
+});
+
+test("결말만 바뀐 더 늦은 뉴스는 옛 펄스를 밀어낸다", () => {
+  for (const [pulse, title] of [
+    ["예시 하원, 가상 광물 통제법 23일 표결 예정", "예시 하원, 가상 광물 통제법 부결"],
+    ["예시은행, 기준금리 인상 예고", "예시은행, 기준금리 인상 보류"],
+    ["예시은행, 기준금리 인상 예고", "예시은행, 기준금리 동결…\"물가 둔화\""],
+    ["홍길동 \"예시국 자동차 관세 25% 부과할 것\"", "홍길동, 예시국 자동차 관세 부과 유예"],
+    [SIGN, "홍길동, 대중 반도체 수출통제 법안 서명 않고 발효 허용"],
+    ["예시국, 유류세 인하 연장 검토", "예시국, 유류세 인하 연장 않기로"],
+    ["예시국·모의국 무역협상 합의 임박", "예시국·모의국 무역협상 결렬"],
+    ["가상항만 노조, 총파업 예고", "[속보] 가상항만 노조, 총파업 철회"],
+    ["모의전자, 가상반도체 인수 추진", "모의전자, 가상반도체 인수 계획 취소…주가 급등"],
+    ["홍길동, 대중 반도체 수출통제법 거부권 시사", "홍길동 대통령, 대중 반도체 수출통제법 서명"],
+  ]) assert.ok(overtaken(pulse, news(title)), `${pulse} → ${title}`);
+});
+
+test("★ 같은 법안·인물·기관이 나와도 다른 사건이면 계속 싣는다", () => {
+  for (const [pulse, title] of [
+    // 법안에 대한 다른 나라의 반응(어느 쪽이 펄스든)
+    ["모의국, 예시국 반도체 수출통제법에 보복 경고", "홍길동, 대중 반도체 수출통제법 서명 않기로"],
+    [SIGN, "모의국 \"홍길동 대중 반도체 수출통제법 서명 시 보복\""],
+    // 같은 인물의 같은 법안에 대한 다른 발언
+    ["홍길동 \"대중 반도체 통제법, 대규모 무역전쟁 부를 수도\"", "홍길동, 대중 반도체 통제법 서명 않기로"],
+    // 다른 법안·다른 대상·다른 기관
+    [SIGN, "홍길동, 대중 철강 관세법 서명 거부"],
+    [SIGN, "홍길동, 대중 반도체 수출통제법 서명 요구한 의원 회동 불참"],
+    ["예시 하원, 가상 광물 통제법 표결 예정", "예시 상원, 가상 광물 통제법 부결"],
+    ["예시은행, 기준금리 인상 예고", "모의은행, 기준금리 인상 보류"],
+    ["가상항만 노조, 총파업 예고", "가상항만 노조, 임금협상 결렬"],
+    ["홍길동, 대중 반도체 수출통제법 서명", "홍길동, 대중 반도체 수출통제법 예외 승인"],
+    ["예시 하원, 가상 광물 통제법 통과", "예시 하원, 가상 광물 통제법 시행 촉구"],
+    ["홍길동 \"예시국 자동차 관세 25% 부과할 것\"", "예시국, 홍길동 자동차 관세에 보복 관세 예고"],
+    // 회차·달이 다름
+    ["가상항만 노조, 2차 총파업 예고", "가상항만 노조, 1차 총파업 철회"],
+    ["예시은행, 3월 기준금리 인상 예고", "예시은행, 1월 기준금리 인상 보류"],
+    // 견줄 낱말이 적음
+    ["홍길동 서명 예고", "홍길동 서명 거부"],
+  ]) assert.ok(!overtaken(pulse, news(title)), `${pulse} / ${title}`);
+  // 제목은 다른 소식이고 요약에서만 스쳐 말한 것
+  assert.ok(!overtaken(SIGN, news("아시아 증시 혼조", "홍길동은 대중 반도체 수출통제법에 서명하지 않겠다고 했다.")));
+});
+
+test("★ 뉴스가 펄스보다 옛 내용이면 싣는다", () => {
+  assert.ok(!overtaken(SIGN, news(NO_SIGN, "서명 예고를 바꾼 것이다.", "2026-12-21")));
+  // 하루 늦게 나온 기사라도 아직 정해지지 않았다고 전하면 펄스 앞의 상태일 수 있다.
+  assert.ok(!overtaken(SIGN, news("홍길동, 대중 반도체 수출통제법 서명 여부에 \"두고 보자\"")));
+  assert.ok(!overtaken("예시 하원, 가상 광물 통제법 통과", news("예시 하원, 가상 광물 통제법 표결 앞둬")));
+  assert.ok(!overtaken("홍길동, 대중 반도체 수출통제법 서명", news("홍길동, 대중 반도체 수출통제법 서명 예고")));
+  // 날짜를 알 수 없거나 브리핑보다 미래
+  assert.ok(!overtaken(SIGN, news(NO_SIGN, "", "")));
+  assert.equal(pick([rec("2026-12-22 05:01", SIGN)], [news(NO_SIGN, "", "2027-12-23")])?.items.length, 1);
+});
+
+test("★ 같은 날 뉴스는 앞선 발표를 바꿨다고 밝힐 때만 앞선 것으로 본다", () => {
+  const same = (summary: string, headline = SIGN) => overtaken(headline, news(NO_SIGN, summary), `${DAY} 05:01`);
+  assert.ok(!same(""));
+  assert.ok(!same("법안은 1월 1일 이후 법률이 된다."));
+  assert.ok(same("이날 오전의 서명 예고를 몇 시간 만에 바꾼 것이다."));
+  assert.ok(same("앞서 밝힌 서명 방침을 하루 만에 뒤집었다."));
+  // 바꾼 것이 며칠 전 발표면 오늘 펄스가 그 뒤의 새 소식일 수 있다.
+  assert.ok(!same("20일의 서명 예고를 사흘 만에 바꾼 것이다."));
+  assert.ok(!same("20일의 서명 예고를 뒤집었다."));
+  // 바꾸기 전 입장이 펄스와 반대면 펄스가 바뀐 뒤의 소식이다.
+  assert.ok(!same("앞서 밝힌 서명 거부 방침을 뒤집었다."));
+  // 펄스 자신이 다시 바뀐 소식
+  assert.ok(!same("앞서 밝힌 서명 방침을 뒤집었다.", "홍길동, 입장 번복해 대중 칩 수출통제법 서명할 것"));
+});
+
+test("날짜 비교는 한국 시각으로 한다(자정 앞뒤)", () => {
+  assert.ok(overtaken(SIGN, news(NO_SIGN), "2026-12-22 23:59"));
+  assert.ok(!overtaken(SIGN, news(NO_SIGN), `${DAY} 00:01`));
 });
 
 // ── 브리핑 끝까지 ──
