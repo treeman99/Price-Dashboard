@@ -136,9 +136,23 @@ function groupSameIssue(newestFirst: PulseAlertRecord[]): PulseGroup[] {
  * 넘으면 같은 사건을 합치고, 그래도 넘으면 최신 몇 건과 강도 높은 것을 남긴 뒤 줄인 건수를 마지막 줄에 적는다.
  */
 export function pulseNoteLines(newestFirst: PulseAlertRecord[], cap: number): string[] {
+  const { rows, tail } = noteRows(newestFirst, cap);
+  return [...rows.map((r) => r.line), ...tail];
+}
+
+/** 거시·섹터 묶음. 모델이 뉴스와 겹치는 소식을 가리킬 수 있게 줄마다 [P1]… 을 붙인다. Pn 은 pulses[n-1](합친 줄이면 그중 최신)이다. */
+export function labeledPulseNotes(newestFirst: PulseAlertRecord[], cap: number): { lines: string[]; pulses: PulseAlertRecord[] } {
+  const { rows, tail } = noteRows(newestFirst, cap);
+  return { lines: [...rows.map((r, i) => `[P${i + 1}] ${r.line}`), ...tail], pulses: rows.map((r) => r.pulse) };
+}
+
+function noteRows(
+  newestFirst: PulseAlertRecord[],
+  cap: number
+): { rows: { line: string; pulse: PulseAlertRecord }[]; tail: string[] } {
   const line = (r: PulseAlertRecord) =>
     `${pulseStamp(r.createdAt)} ${r.impact.headline}${r.status === "sent" ? " (문자 발송됨)" : ""}`;
-  if (newestFirst.length <= cap) return newestFirst.map(line);
+  if (newestFirst.length <= cap) return { rows: newestFirst.map((r) => ({ line: line(r), pulse: r })), tail: [] };
 
   const groups = groupSameIssue(newestFirst);
   const newest = groups.slice(0, Math.min(NEWEST_FIRST, cap));
@@ -146,16 +160,17 @@ export function pulseNoteLines(newestFirst: PulseAlertRecord[], cap: number): st
   const strongest = groups.slice(newest.length).sort((a, b) => b.severity - a.severity);
   const kept = new Set([...newest, ...strongest.slice(0, cap - newest.length)]);
 
-  const lines = groups
+  const rows = groups
     .filter((g) => kept.has(g))
-    .map((g) =>
-      g.count > 1 ? `${line(g.latest)} (같은 소식 ${g.count}건, 처음 ${pulseTimeLabel(g.oldest.createdAt)})` : line(g.latest)
-    );
+    .map((g) => ({
+      pulse: g.latest,
+      line: g.count > 1 ? `${line(g.latest)} (같은 소식 ${g.count}건, 처음 ${pulseTimeLabel(g.oldest.createdAt)})` : line(g.latest),
+    }));
   const merged = newestFirst.length - groups.length;
   const omitted = groups.filter((g) => !kept.has(g)).reduce((n, g) => n + g.count, 0);
   const how = [
     merged ? `같은 소식 ${merged}건은 합침` : "",
     omitted ? `중요도·최신순에서 밀린 ${omitted}건은 생략` : "",
   ].filter(Boolean);
-  return [...lines, `※ 전체 ${newestFirst.length}건을 ${lines.length}줄로 줄임(${how.join(", ")})`];
+  return { rows, tail: [`※ 전체 ${newestFirst.length}건을 ${rows.length}줄로 줄임(${how.join(", ")})`] };
 }

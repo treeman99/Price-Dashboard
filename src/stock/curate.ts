@@ -126,7 +126,7 @@ export interface StockPromptInput {
   positions?: PositionPromptRow[];
   /** 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 '지난 24시간'으로 적는다(미국). */
   pulseSince?: string;
-  /** 종목 없는 거시·섹터 펄스(국내만). 비면 블록을 통째로 뺀다. */
+  /** 종목 없는 거시·섹터 펄스(국내만), "[P1] …" 줄. 비면 블록과 표시 칸(pulseNews)을 통째로 뺀다. */
   macroPulses?: string[];
   /**
    * SEC EDGAR 최근 8-K 공시 + 최근 제출 분기 실적(sec.ts). **미국장에서만** 쓰고, null/생략이면
@@ -220,6 +220,17 @@ function macroPulseSection(notes: string[], pulseSince?: string): string {
 ${notes.map((n) => `- ${n}`).join("\n")}
 이미 알려진 소식이니 그대로 옮기지 말고, 그 뒤 달라진 것과 국내 증시·보유 종목에 미치는 영향을 보라.`;
 }
+
+/**
+ * 뉴스와 겹치는 거시·섹터 펄스를 모델이 표시하는 칸(2026-12-28 사용자 결정). 코드의 제목 비교는 표현이 다르면 같은 소식을 놓친다.
+ * 뉴스는 순번이 아니라 link 로 가리킨다 — 순번은 모델이 잘못 세기 쉽고, 거르기로 뉴스가 빠지면 다른 뉴스를 가리킨다.
+ * 표시는 저장하지 않고 코드가 확인한 뒤에만 쓴다(unreported-pulses.ts).
+ */
+const PULSE_NEWS_RULES = `
+- pulseNews[]: 위 [거시·섹터 실시간 취합]의 소식(P번호) 가운데 **네가 쓴 news[] 가 이미 전한 것**을 표시한다. news[] 를 다 쓴 뒤 맨 마지막에 채운다.
+  · 그 뉴스의 title 이나 summary 가 **같은 사실을 전했거나, 그보다 나중 소식으로 바꿔 전했을 때만** 적는다. link 는 그 뉴스의 link 그대로다.
+  · 같은 법안·인물이 나올 뿐 다른 사건이면 적지 않는다. 확실하지 않으면 적지 않는다. 적을 것이 없으면 [].
+  · 이 칸 때문에 뉴스를 더 넣거나 빼지 말고, 검색도 더 하지 마라.`;
 
 /** USD 금액 → "$109.42B" / "-$1.20M". 실적 표 전용(시세 표는 formatPrice 를 쓴다). */
 function fmtUsd(v: number | null): string {
@@ -607,7 +618,9 @@ ${input.positions?.length ? `\n${positionSection(input.positions, input.pulseSin
 - watchlist[]: 시장에서 거론되는 종목(등록 종목과 겹치지 않게). 각 항목에 symbol 과 name 을 반드시 적는다.
 ${watchSymbolRule}
   · attention(${ATTENTIONS.join(" · ")}) / levels(주목 가격대 서술, 없으면 null)
-  · **추천이 아니라 "왜 거론되는지"의 사실 요약**임을 잊지 마라. rationale·risks 는 여기서도 필수다.
+  · **추천이 아니라 "왜 거론되는지"의 사실 요약**임을 잊지 마라. rationale·risks 는 여기서도 필수다.${
+    input.macroPulses?.length ? PULSE_NEWS_RULES : ""
+  }
 
 출력 형식 — 조사를 마친 뒤 **아래 JSON 한 개만** 출력(다른 텍스트 없이):
 {${
@@ -619,7 +632,7 @@ ${watchSymbolRule}
 "news":[{"title":string,"source":string,"date":"YYYY-MM-DD","summary":string,"link":string|null,"bucket":string}],
 "analyses":[{"symbol":string,"name":string,"summary":string,"outlook":string,"rationale":string,"risks":string,"verdict":"📈|📉|➡️"}],
 "watchlist":[{"symbol":string,"name":string,"summary":string,"outlook":string,"rationale":string,"risks":string,"verdict":"📈|📉|➡️","attention":"🔥강|⚡중|💧약","levels":string|null}],
-"notes":string|null}`;
+"notes":string|null${input.macroPulses?.length ? `,\n"pulseNews":[{"pulse":"P1","link":string}]` : ""}}`;
 }
 
 /**
@@ -628,6 +641,28 @@ ${watchSymbolRule}
  * 이 이름은 기존 호출부·테스트를 위해 재노출한다.
  */
 export const extractJson = extractAgentJson;
+
+/**
+ * 브리핑 응답 파싱. 맨 끝의 표시 칸(pulseNews) 때문에 JSON 이 깨졌으면 그 칸만 떼고 읽는다 — 덧붙이는 칸이 브리핑을 막으면 안 된다.
+ * 떼고도 읽히지 않으면 원래 오류를 그대로 던진다.
+ */
+export function extractBriefing(text: string): unknown {
+  try {
+    return extractJson(text);
+  } catch (e) {
+    const cut = text.search(/,\s*"pulseNews"\s*:/);
+    if (cut < 0) throw e;
+    let rest: { news?: unknown };
+    try {
+      rest = extractJson(`${text.slice(0, cut)}}`) as { news?: unknown };
+    } catch {
+      throw e;
+    }
+    if (!Array.isArray(rest.news)) throw e;
+    log.warn(`증시 큐레이션: 펄스 표시 칸의 형식이 깨져 그 칸만 버림 — ${(e as Error).message}`);
+    return { ...rest, pulseNews: "형식 깨짐" };
+  }
+}
 
 function normDate(v: unknown): string | null {
   if (typeof v !== "string") return null;
@@ -796,6 +831,8 @@ export interface CuratedNarratives {
   watchlist: WatchNarrative[];
   positions: PositionNarrative[];
   notes: string | null;
+  /** 모델이 뉴스와 겹친다고 표시한 거시 펄스. 확인하지 않은 원본이다(readPulseMarks 가 거른다). */
+  pulseNews?: unknown;
 }
 
 /** 파싱된 JSON → 정규화된 서술 묶음. 순수 함수(테스트 대상). */
@@ -829,6 +866,7 @@ export function normalizeCurated(
       .map(normalizePositionNarrative)
       .filter((x): x is PositionNarrative => !!x),
     notes: typeof p?.notes === "string" && p.notes.trim() ? p.notes.trim() : null,
+    ...(p && "pulseNews" in p ? { pulseNews: p.pulseNews } : {}),
   };
 }
 
@@ -1053,7 +1091,7 @@ async function researchBriefing(input: StockPromptInput, label: string): Promise
   for (const [i, a] of attempts.entries()) {
     const finalText = await runStockAgent({ mode: "briefing", label, ...a });
     if (!finalText) throw new Error("결과가 비어 있습니다.");
-    const n = normalizeCurated(extractJson(finalText), input.market, input.role);
+    const n = normalizeCurated(extractBriefing(finalText), input.market, input.role);
     if (n.news.length) return n;
     const next = attempts[i + 1];
     log.warn(
@@ -1064,12 +1102,15 @@ async function researchBriefing(input: StockPromptInput, label: string): Promise
   throw new Error(`${attempts.length}번 조사했지만 뉴스가 0건입니다.`);
 }
 
+/** 브리핑 + 모델의 펄스 표시(확인 전). 표시는 저장·발송하지 않으므로 호출부(stock.ts)가 받자마자 떼어 낸다. */
+export type CuratedStock = StockSnapshot & { pulseNews?: unknown };
+
 /**
  * 증시 브리핑을 Claude Agent SDK(WebSearch/WebFetch)로 조사·서술한다.
  * **숫자는 전부 input 의 확정 시세에서 나온다** — LLM 이 되돌린 숫자 필드는 읽지 않는다.
  * 실패 시 빈 스냅샷(source="empty") 반환.
  */
-export async function curateStock(input: CurateStockInput): Promise<StockSnapshot> {
+export async function curateStock(input: CurateStockInput): Promise<CuratedStock> {
   // 라벨에 역할을 붙인다. 이게 없으면 같은 날 두 런이 로그에서 완전히 구분되지 않는다
   // (실측 로그가 정확히 그 상태였다: "증시 큐레이션(미국장)" 두 줄).
   const roleTag = input.role === "close" ? "·마감결산" : input.role === "preview" ? "·개장프리뷰" : "";
@@ -1096,7 +1137,8 @@ export async function curateStock(input: CurateStockInput): Promise<StockSnapsho
       `증시 큐레이션(LLM) 완료 [${marketName}] — 지수 ${snapshot.indices.length} / 뉴스 ${snapshot.news.length} / ` +
         `분석 ${snapshot.analyses.length} / 관심 ${snapshot.watchlist.length}`
     );
-    return snapshot;
+    // 거시 펄스를 주지 않은 회차에 모델이 지어낸 칸은 버린다.
+    return input.macroPulses?.length ? { ...snapshot, pulseNews: n.pulseNews } : snapshot;
   } catch (e) {
     log.warn(`증시 큐레이션 실패 [${marketName}]: ${(e as Error).message}`);
     return emptySnapshot(

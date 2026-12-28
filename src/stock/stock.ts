@@ -44,13 +44,14 @@ import { gatherSec } from "./sec.ts";
 import {
   MACRO_PULSE_NOTES,
   PULSE_NOTES_PER_SYMBOL,
+  labeledPulseNotes,
   pulseNoteLines,
   readPulses,
   recordBriefing,
   resolvePulseWindow,
   type PulseWindow,
 } from "./pulse-window.ts";
-import { pickUnreportedPulses } from "./unreported-pulses.ts";
+import { reviewMacroPulses, type MacroPulseReview, type PulseMarks } from "./unreported-pulses.ts";
 import { pulseStamp } from "../../shared/pulse.ts";
 import { getSchedule } from "../scheduler/schedule-store.ts";
 import type {
@@ -607,7 +608,14 @@ function pulseNotesBySymbol(): Map<string, string[]> {
 function krPulseNotes(
   date: string,
   slot: string
-): { notes: Map<string, string[]>; macro: string[]; macroPulses: PulseAlertRecord[]; window: PulseWindow | null } {
+): {
+  notes: Map<string, string[]>;
+  macro: string[];
+  macroPulses: PulseAlertRecord[];
+  /** macro 의 [P1]… 이 가리키는 펄스. */
+  labeled: PulseAlertRecord[];
+  window: PulseWindow | null;
+} {
   const notes = new Map<string, string[]>();
   try {
     const window = resolvePulseWindow("kr", date, slot);
@@ -624,10 +632,11 @@ function krPulseNotes(
       `증시 펄스 구간 [kr] ${date} 슬롯 ${slot} — ${window.from} ~ ${window.to} (근거 ${window.basis}), ` +
         `종목 펄스 ${[...bySymbol.values()].reduce((n, l) => n + l.length, 0)}건${counts ? ` (${counts})` : ""}, 거시·섹터 ${macro.length}건`
     );
-    return { notes, macro: pulseNoteLines(macro, MACRO_PULSE_NOTES), macroPulses: macro, window };
+    const { lines, pulses } = labeledPulseNotes(macro, MACRO_PULSE_NOTES);
+    return { notes, macro: lines, macroPulses: macro, labeled: pulses, window };
   } catch (e) {
     log.warn(`펄스 원장 조회 실패 [kr] (포지션 섹션은 취합 요약 없이 진행): ${(e as Error).message}`);
-    return { notes: new Map(), macro: [], macroPulses: [], window: null };
+    return { notes: new Map(), macro: [], macroPulses: [], labeled: [], window: null };
   }
 }
 
@@ -635,19 +644,31 @@ function krPulseNotes(
  * '뉴스에 없는 거시 펄스' 칸을 붙인다(국내만). 실을 것이 없으면 스냅샷을 그대로 돌려준다.
  * 덧붙이는 칸이라 여기서 난 오류로 브리핑과 메일을 막지 않는다.
  */
-function withUnreportedPulses(s: StockSnapshot, macro: PulseAlertRecord[]): StockSnapshot {
+function withUnreportedPulses(s: StockSnapshot, macro: PulseAlertRecord[], marks: PulseMarks): StockSnapshot {
   if (s.source !== "llm" || !macro.length) return s;
   try {
-    const picked = pickUnreportedPulses(macro, s.news, s.date);
+    const review = reviewMacroPulses(macro, s.news, s.date, marks);
+    const { picked } = review;
     log.info(
       `증시 뉴스에 없는 거시 펄스 [${s.market}] ${s.date} 슬롯 ${s.slot} — 읽은 ${macro.length}건 중 ` +
-        (picked ? `${picked.items.length}건 표시, 외 ${picked.more}건: ${picked.items.map((p) => p.headline).join(" / ")}` : "표시할 것 없음")
+        (picked ? `${picked.items.length}건 표시, 외 ${picked.more}건: ${picked.items.map((p) => p.headline).join(" / ")}` : "표시할 것 없음") +
+        reviewDetail(review)
     );
     return picked ? { ...s, unreportedPulses: picked } : s;
   } catch (e) {
     log.warn(`뉴스에 없는 거시 펄스 칸 생략 [${s.market}]: ${(e as Error).message}`);
     return s;
   }
+}
+
+/** 무엇을 왜 뺐는지. 모델 표시가 틀리면 소식이 조용히 사라지므로 회차마다 되짚을 수 있게 남긴다. */
+function reviewDetail({ byRule, byMark, ignored }: MacroPulseReview): string {
+  const part = (label: string, list: string[]) => ` | ${label} ${list.length}건${list.length ? `: ${list.join(" / ")}` : ""}`;
+  return (
+    part("코드 규칙으로 뺌", byRule) +
+    part("모델 표시로 뺌", byMark.map((m) => `${m.pulse} → 뉴스 "${m.news}"`)) +
+    part("무시한 표시", ignored)
+  );
 }
 
 /**
@@ -855,7 +876,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
 
     // ── 3. LLM 서술 (숫자는 전부 g 에서 나온다) ──
     const krPulse = market === "kr" ? krPulseNotes(today, slot) : null;
-    const curated = await curateStock({
+    const { pulseNews, ...curated } = await curateStock({
       market,
       today,
       sessionDate,
@@ -879,7 +900,8 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       curated.source === "llm" ? await verifyWatchlist(curated.watchlist, market) : null;
     const snapshot = withUnreportedPulses(
       verified ? { ...curated, watchlist: verified.items } : curated,
-      krPulse?.macroPulses ?? []
+      krPulse?.macroPulses ?? [],
+      { raw: pulseNews, labeled: krPulse?.labeled ?? [] }
     );
 
     // ── 4-b. 시세 인프라 전면 장애 판정 ──
