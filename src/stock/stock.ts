@@ -339,6 +339,26 @@ async function gather(market: StockMarket): Promise<Gathered> {
 }
 
 /**
+ * 시세 인프라 전면 장애인가 — 값 있는 지수가 하나도 없고, 등록 종목이 있는데 모두 종가가 없다.
+ * 모델을 부르기 전(자동 회차)과 부른 뒤(refreshStock 4-b)가 이 판정 하나를 같이 쓴다.
+ *
+ * 조건은 watchlist 와 무관한 **등록 종목·지수** 기준이다. LLM 이 종목을 하나도 안 냈거나
+ * 심볼을 지어낸 경우(모델 잘못)를 장애로 오판하면 catch-up 이 매번 헛돈다.
+ * 지수는 조회에 실패해도 이름만 든 빈 줄로 남는다(fetchIndexHistory). 그래서 줄 수가 아니라
+ * **종가가 하나라도 있는 지수**를 센다 — 줄 수로 세면 이 판정이 영영 걸리지 않는다(2026-12-26).
+ */
+function isQuoteOutage(g: Gathered): boolean {
+  return (
+    ![...g.indexHistories.values()].some((points) => points.some((p) => p.close != null)) &&
+    g.quotes.length > 0 &&
+    g.quotes.every((q) => q.close == null)
+  );
+}
+
+/** 스케줄러가 부르는 실행. 장애가 이어지면 30분마다 되풀이되므로 모델 전에 접는다. 사람이 누른 갱신은 여기 들지 않는다. */
+const AUTO_TRIGGERS = new Set(["schedule", "catchup"]);
+
+/**
  * 후보 목록에서 관심 종목 1건에 대응하는 후보를 고른다. **브리핑 시장을 우선**하고,
  * 없으면 타 시장에서 찾는다(= '해외 참고'로 라우팅될 항목).
  *
@@ -810,7 +830,25 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       }
     }
 
-    // ── 2-c. SEC 공시·실적 보강 (미국장만) ──
+    // ── 2-c. 시세 전면 장애면 모델을 부르지 않는다 (자동 회차만) ──
+    // 어차피 보내지 않을 브리핑이라 모델 조사를 돌릴 이유가 없다(2026-12-28 사용자 결정).
+    // 슬롯은 열어 둔 채 끝내 30분 누락 점검이 다시 확인하고, 스냅샷은 만들지 않아 직전 브리핑이 화면에 남는다.
+    const outage = isQuoteOutage(g);
+    if (outage && AUTO_TRIGGERS.has(trigger)) {
+      const map = loadNotifiedMap(today, market);
+      finishStockRun(today, market, false, {
+        sessionDate,
+        skipped: "quoteOutage",
+        notifiedBySlot: mergeNotified(map, slot, slotNotified(map, slot)),
+      });
+      log.warn(
+        `증시 시세 인프라 전면 장애 의심 [${market}] — 값 있는 지수 0건 / 등록 종목 ${g.quotes.length}건 전부 시세 없음 → ` +
+          `모델 실행·알림 생략, 슬롯 ${slot} 열어둔 채 catch-up 대기`
+      );
+      return prev ?? getStockSnapshot(market) ?? emptySnapshot(market, today, "아직 수집되지 않았습니다.");
+    }
+
+    // ── 2-d. SEC 공시·실적 보강 (미국장만) ──
     // 실패는 전부 null 로 접힌다(gatherSec 는 throw 하지 않는다) — 보강 자료가 없다고 브리핑을
     // 막지 않는다. 휴장 판정 **뒤**에 두는 이유: 휴장이면 LLM 을 안 부르므로 SEC 를 두드릴 이유도 없다.
     const sec = market === "us" ? await gatherSec(g.quotes.map((q) => q.symbol)) : null;
@@ -851,15 +889,8 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     // 슬롯이 닫혀** 몇 분 뒤 네이버가 살아나도 그날은 영영 복구되지 않는다.
     // 그래서 이 상태는 '성공'이 아니라 수집 실패로 취급한다 → 발송 생략 + 슬롯 열어둠
     // → 30분 catch-up 이 재시도한다(scheduler.checkStockCatchup 의 slotNeedsCatchup 게이트).
-    // 조건은 watchlist 와 무관한 **등록 종목·지수** 기준이다. LLM 이 종목을 하나도 안 냈거나
-    // 심볼을 지어낸 경우(모델 잘못)를 장애로 오판하면 catch-up 이 매번 헛돈다.
-    // 지수는 조회에 실패해도 이름만 든 빈 줄로 남는다(fetchIndexHistory). 그래서 줄 수가 아니라
-    // **종가가 하나라도 있는 지수**를 센다 — 줄 수로 세면 이 판정이 영영 걸리지 않는다(2026-12-26).
-    const quoteOutage =
-      curated.source === "llm" &&
-      ![...g.indexHistories.values()].some((points) => points.some((p) => p.close != null)) &&
-      g.quotes.length > 0 &&
-      g.quotes.every((q) => q.close == null);
+    // 자동 회차의 장애는 2-c 에서 이미 접혔다. 여기 걸리는 것은 사람이 누른 갱신이고, 자동 회차에는 안전장치로 남는다.
+    const quoteOutage = curated.source === "llm" && outage;
     if (quoteOutage) {
       log.warn(
         `증시 시세 인프라 전면 장애 의심 [${market}] — 값 있는 지수 0건 / 등록 종목 ${g.quotes.length}건 전부 시세 없음 / ` +
