@@ -406,7 +406,7 @@ test("★ 거르기로 뉴스가 빠지거나 합쳐져 순서가 밀려도 다�
 test("★ 표시 칸의 형식이 깨져도 브리핑은 나간다", async () => {
   store(`${DAY} 07:02`, rec("07:02", ALLOW));
   const ok = marked([REFUSED]);
-  for (const tail of [',\n"pulseNews":[{"pulse":"P1","link":}', ',"pulseNews":[{"pulse":"P1","link":"https://a.b"}', ',"pulseNews": P1}', ',"pulseNews":{"P1":4}}', ',"pulseNews":"없음"}']) {
+  for (const tail of [',\n"pulseNews":[{"pulse":"P1","link":}', ',"pulseNews":[{"pulse":"P1","link":"https://a.b"}', ',"pulseNews": P1}', ',"pulseNews":{"P1":4}}', '\n"pulseNews":[]}', ',"pulseNews":"없음"}']) {
     for (const t of ["stock_briefings", "stock_runs"]) db().exec(`DELETE FROM ${t}`);
     answer = ok.slice(0, -1) + tail;
     const s = await brief(`${DAY} 08:00`);

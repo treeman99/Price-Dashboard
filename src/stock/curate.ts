@@ -650,7 +650,7 @@ export function extractBriefing(text: string): unknown {
   try {
     return extractJson(text);
   } catch (e) {
-    const cut = text.search(/,\s*"pulseNews"\s*:/);
+    const cut = text.search(/,?\s*"pulseNews"\s*:/);
     if (cut < 0) throw e;
     let rest: { news?: unknown };
     try {
