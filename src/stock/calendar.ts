@@ -537,6 +537,22 @@ export async function lastUsSessionDate(nowKst: Date): Promise<string> {
   throw new Error(`${date} 이전 ${SESSION_SCAN_LIMIT}일 내에 뉴욕 거래일을 찾지 못했습니다(원장 오류 의심).`);
 }
 
+/** 뉴욕 정규장이 13:00 에 끝나는 날: 독립기념일 전날, 추수감사절 다음 날, 성탄절 전날. 휴장·주말은 호출부가 먼저 거른다. */
+function isNyseEarlyClose(date: string): boolean {
+  const year = Number(date.slice(0, 4));
+  return (
+    date === `${year}-07-03` || date === `${year}-12-24` || date === addDays(nthWeekday(year, 11, 4, 4), 1)
+  );
+}
+
+/** 지금의 뉴욕 날짜와 정규장(09:30~16:00, 반장이면 ~13:00)이 열려 있는지. */
+export async function nyseSession(now: Date): Promise<{ date: string; open: boolean }> {
+  const { date, hour, minute } = zonedParts(now, "America/New_York");
+  const at = hour * 60 + minute;
+  const close = (isNyseEarlyClose(date) ? 13 : NYSE_CLOSE_HOUR) * 60;
+  return { date, open: at >= 9 * 60 + 30 && at < close && !(await isMarketClosed("us", date)).closed };
+}
+
 /**
  * 08:00 KST 한국 브리핑이 대상으로 삼는 거래일(한국 로컬 YYYY-MM-DD).
  * 오늘이 거래일이면 오늘(09:00 개장 전 프리뷰), 아니면 다음 거래일.

@@ -32,6 +32,7 @@ import { listStocks } from "../stock/tickers.ts";
 import {
   changeTone,
   closeCaution,
+  priorCloseNotice,
   effectiveRole,
   formatPrice,
   marketLabel,
@@ -402,7 +403,9 @@ export function buildStockEmailHtml(s: StockSnapshot, chartSymbols?: ReadonlySet
       foreign.map((w) => watchRow(w, marketLabel(watchMarket(w, s.market)))).join("")
     : "";
 
+  const prior = priorCloseNotice(s);
   const body = [
+    ...(prior ? [notice(escapeHtml(prior), "muted")] : []),
     positions,
     sectionHeader({ title: "24시간 뉴스 브리핑", accent, count: s.news.length || null, first: !positions }),
     newsSection(s.news),

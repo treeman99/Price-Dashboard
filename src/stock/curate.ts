@@ -10,6 +10,7 @@ import { gateSnapshotLanguage } from "./language-gate.ts";
 import { NEWS_SOURCE_RULES, tidyNews } from "./news-sources.ts";
 import type {
   StockMarket,
+  StockPriorClose,
   StockSnapshot,
   StockNewsItem,
   StockAnalysis,
@@ -133,6 +134,8 @@ export interface StockPromptInput {
    * 블록을 통째로 뺀다 — SEC 가 죽거나 User-Agent 가 없으면 기존 프롬프트와 글자 하나 다르지 않다.
    */
   sec?: SecDigest | null;
+  /** 뉴욕장 오늘 값을 빼고 직전 마감 값을 실은 회차(us-close.ts). 없으면 지시문이 글자 하나 다르지 않다. */
+  priorClose?: StockPriorClose | null;
 }
 
 function fmtNum(v: number | null | undefined): string {
@@ -429,6 +432,26 @@ function bucketRule(market: StockMarket, role: StockSlotRole): string {
 }
 
 /**
+ * 뉴욕장 오늘 값을 빼고 직전 마감 값을 실은 회차의 첫머리. 정기 회차에는 쓰이지 않는다.
+ * 장중 기사가 함께 검색되므로, 기사 속 장중 숫자와 표의 마감 값을 섞지 않게 못 박는다.
+ */
+function usPriorCloseIntro(p: StockPriorClose, lead: string): string {
+  const state = p.trading
+    ? `뉴욕 정규장(${p.session})은 **지금 열려 거래 중이다.** 아직 마감되지 않았다.
+   이 세션을 "아직 열리지 않았다", "오늘 밤 열린다"고 쓰지 마라.`
+    : `뉴욕 ${p.session} 세션은 거래 중이 아니지만 그 **종가가 아직 확정 값으로 반영되지 않았다.**`;
+  return `${lead}
+⛔ ${state}
+${usPriorCloseRules(p)}`;
+}
+
+function usPriorCloseRules(p: StockPriorClose): string {
+  return `⛔ [확정 시세] 표와 보유 종목의 가격·등락률·손익은 전부 **${p.asOf} 마감 값**이다. 현재가가 아니다 — 인용할 때 그 날짜를 밝혀라.
+⛔ 기사에 나온 ${p.session} 거래 중 가격·등락률을 **종가나 마감 결과로 쓰지 마라.** 꼭 필요하면 "장중"이라고 밝히고 기사에 적힌 시각을 함께 적어라.
+   표의 마감 값과 장중 값을 이어 붙여 새 등락률을 계산하지도 마라.`;
+}
+
+/**
  * 미국장 **마감결산**(role='close') 조사 지침 — 아침 슬롯.
  *
  * sessionDate 는 **이미 마감된** 뉴욕 세션이다. 확정된 결과만 다루고, 오늘 밤 전망은
@@ -440,7 +463,7 @@ function usCloseSection(input: StockPromptInput): string {
     input.sessionDate ?? "(거래일 미상)"
   })의 마감 결산**이다.
 이미 **확정된 결과**만 다뤄라. **오늘 밤 개장 전망은 담지 마라** — 오늘 오후에 별도의
-'개장 프리뷰' 브리핑이 따로 나가므로, 여기서 전망을 쓰면 같은 내용이 하루 두 번 반복된다.
+'개장 프리뷰' 브리핑이 따로 나가므로, 여기서 전망을 쓰면 같은 내용이 하루 두 번 반복된다.${input.priorClose ? `\n${usPriorCloseRules(input.priorClose)}` : ""}
 
 ${US_TOOL_RULE}
 
@@ -464,11 +487,14 @@ ${bucketRule(input.market, "close")}`;
  * (숫자 필드 자체는 quote.ts 값으로 덮어써지지만, 서술문 안의 숫자는 덮어쓸 수 없다.)
  */
 function usPreviewSection(input: StockPromptInput): string {
-  return `이 브리핑은 **오늘 밤(한국시간) 열릴 뉴욕 세션(${
-    input.sessionDate ?? "(거래일 미상)"
-  })의 개장 프리뷰**다.
+  const intro = input.priorClose
+    ? usPriorCloseIntro(input.priorClose, `이 브리핑은 **뉴욕 세션(${input.priorClose.session})의 프리뷰**를 늦게 만드는 것이다.`)
+    : `이 브리핑은 **오늘 밤(한국시간) 열릴 뉴욕 세션(${
+        input.sessionDate ?? "(거래일 미상)"
+      })의 개장 프리뷰**다.
 ⛔ 이 세션은 **아직 열리지 않았다.** 이 날짜의 확정 종가·등락률은 존재하지 않으니 **절대 지어내지 마라.**
-   [확정 시세] 표의 숫자는 전부 **직전 마감 세션 기준**이다 — 인용할 때 그 사실을 명시하라.
+   [확정 시세] 표의 숫자는 전부 **직전 마감 세션 기준**이다 — 인용할 때 그 사실을 명시하라.`;
+  return `${intro}
 ⛔ 직전 세션 마감 결산은 **오늘 아침에 이미 별도 브리핑으로 나갔다.** 배경으로 한 줄만 언급하고
    상세 복기(지수별 마감·섹터 등락 나열)를 반복하지 마라.
 
@@ -491,13 +517,19 @@ ${bucketRule(input.market, "preview")}`;
  * 미국장 **혼합**(role='both') 조사 지침 — 결산과 프리뷰를 한 브리핑에 담는 현행 동작.
  *
  * 역할 분리가 비활성일 때(슬롯 1개, 같은 밴드 슬롯만, 안전대 밖 슬롯, 수동 갱신) 쓰인다.
- * ⚠️ **이 함수의 문구는 한 글자도 바꾸지 마라.** 단일 슬롯 사용자의 브리핑이 배포로 인해
+ * ⚠️ **priorClose 가 없을 때의 문구는 한 글자도 바꾸지 마라.** 단일 슬롯 사용자의 브리핑이 배포로 인해
  * 달라지지 않는다는 하위호환 보증이 여기 걸려 있다.
  */
 function usSection(input: StockPromptInput): string {
-  return `이 브리핑은 성격이 둘이다: **어젯밤 뉴욕 종가 결산(${
-    input.sessionDate ?? "(거래일 미상)"
-  })** + **오늘 밤 개장 프리뷰**. 둘 다 담아라.
+  const intro = input.priorClose
+    ? usPriorCloseIntro(
+        input.priorClose,
+        `이 브리핑은 성격이 둘이다: **직전 뉴욕 마감 결산(${input.priorClose.asOf})** + **${input.priorClose.session} 세션 점검**. 둘 다 담아라.`
+      )
+    : `이 브리핑은 성격이 둘이다: **어젯밤 뉴욕 종가 결산(${
+        input.sessionDate ?? "(거래일 미상)"
+      })** + **오늘 밤 개장 프리뷰**. 둘 다 담아라.`;
+  return `${intro}
 
 ⛔ **도구는 반드시 한 번에 하나씩만 호출하라. 여러 WebSearch 를 한 턴에 병렬로 날리지 마라.**
 (병렬 호출 시 tool_use id 가 중복돼 API 가 400 을 뱉고 브리핑 전체가 실패한다 — 실측된 실패다.)
@@ -552,7 +584,7 @@ export function buildPrompt(input: StockPromptInput): string {
   const sessionLine =
     input.market === "us" && input.role === "close"
       ? `대상 거래일은 **${input.sessionDate ?? "(거래일 미상)"}** (이미 마감된 뉴욕 세션)`
-      : input.market === "us" && input.role === "preview"
+      : input.market === "us" && input.role === "preview" && !input.priorClose
         ? `대상 세션은 **${input.sessionDate ?? "(거래일 미상)"}** (오늘 밤 열릴 뉴욕 세션 — 아직 개장 전이다)`
         : `대상 거래일은 **${input.sessionDate ?? "(거래일 미상)"}**`;
   const fx = input.exchangeRate
