@@ -172,6 +172,32 @@ test("buildPrompt — 뉴스 출처 지시는 미국장 모든 역할에만 있�
   }
 });
 
+test("buildPrompt — 메모 지침은 모든 브리핑에 한 번씩 있고, 확인하지 못한 내용은 적고 작업 과정은 적지 말라고 한다", () => {
+  const notes = (p: string) => p.slice(p.indexOf("- notes:"), p.indexOf("출력 형식 —"));
+  const inputs = [
+    ...["08:00", "10:20", "17:00"].map((t) => krInput({ now: `2026-07-17 ${t}` })),
+    ...(["both", "close", "preview"] as const).map((role) => usInput({ role })),
+  ];
+  for (const input of inputs) {
+    const p = buildPrompt(input);
+    const label = `${input.market} ${input.role} ${input.now}`;
+    assert.equal(p.split("- notes:").length, 2, label);
+    const [keep, drop] = notes(p).split("· 적지 않을 것:");
+    assert.match(keep, /다음 일정, 확인하지 못한 내용.*수치가 서로 다른 이유.*검색 요약에 기댄 내용/, label);
+    assert.match(keep, /두세 문장\(400자 안\).*나열하지 마라/, label);
+    assert.match(keep, /확인하지 못한 내용은 꼭 적는다.*본문에 이미 있는 말부터 줄인다/, label);
+    assert.match(drop, /도구를 몇 번.*지시를 지켰는지 어겼는지.*오류 없이 끝났는지/, label);
+    // 확인하지 못한 내용이 '적지 않을 것'에 섞이면 모델이 숨길 수 있다.
+    assert.doesNotMatch(drop, /확인|찾지 못/, label);
+    assert.match(p, /도구는 반드시 한 번에 하나씩만 호출하라/, label);
+  }
+});
+
+test("normalizeCurated — 메모는 코드로 거르지 않는다(확인하지 못한 내용을 잘못 빼지 않게)", () => {
+  const notes = "원문을 열지 못해 검색 요약으로 확인했다. 도구 호출이 실패해 24일 국고채 금리는 확인하지 못했다.";
+  assert.equal(normalizeCurated({ news: [], notes }, "kr").notes, notes);
+});
+
 test("krPhase — 정규장 09:00~15:30 경계, 거래일이 오늘이 아니거나 시각을 모르면 개장 전", () => {
   const d = "2026-07-17";
   assert.equal(krPhase(`${d} 08:59`, d), "before");
