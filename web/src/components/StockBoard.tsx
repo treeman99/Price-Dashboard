@@ -28,6 +28,7 @@ import {
   formatPrice,
   changeTone,
   closeCaution,
+  priorCloseNotice,
   effectiveRole,
   isPreviewUpcoming,
   partitionWatchlist,
@@ -401,6 +402,7 @@ export function StockBoard() {
   // (직접 snap.role 을 읽으면 undefined 가 화면으로 샌다).
   const role = snap ? effectiveRole(snap) : "both";
   const badge = snap ? roleLabel(role) : null;
+  const prior = snap ? priorCloseNotice(snap) : null;
   // ⚠️ `sessionDate !== date` 조건은 role='both'·한국장에만 쓴다. 프리뷰의 sessionDate 는
   // '오늘 밤 뉴욕 세션'이라 KST 수집일과 같아지는 날이 대부분이고, 그러면 대상 세션 표기가
   // 조용히 사라진다. 역할이 있으면 항상 표시하고 라벨로 두 브리핑을 구분한다.
@@ -538,6 +540,8 @@ export function StockBoard() {
               : `${snap.indices.length ? `지수·종목 시세는 ${formatDay(indexAsOf(snap.indices[0]) ?? "") || "최종 거래일"} 종가 기준이고, ` : ""}분석은 다음 거래일 브리핑에서 붙습니다.`}
         </Notice>
       )}
+
+      {prior && !loading && <Notice tone="muted">{prior}</Notice>}
 
       {loading ? (
         <LoadingState />
