@@ -946,23 +946,82 @@ function scheduleGroup(
   if (!opts.quiet) log.info(`스케줄러: ${label} ${describeSchedule(job)}`);
 }
 
+/** 같은 시각이면 배열 순서대로 큐에 넣을 정시 작업 1건. */
+interface OrderedJob {
+  job: JobSchedule;
+  label: string;
+  run: (t: string) => void;
+}
+
+/**
+ * 같은 시각에 걸린 여러 잡을 **배열 순서대로** 큐에 넣는다. 시각마다 cron 을 하나만 등록하고, 그 콜백
+ * 안에서 차례로 부른다.
+ *
+ * 왜 잡마다 cron 을 두면 안 되나: node-cron 3.x 는 작업마다 1초 간격 타이머를 따로 돌린다. 처음에는
+ * 등록 순서대로 울리지만, 이벤트 루프가 두 타이머 사이에서 한 번만 늦어져도 그 간격이 계속 남는다.
+ * 간격이 초 경계에 걸치면 먼저 등록한 작업이 같은 초의 맨 뒤에서 울린다(2026-12-29 17:00: 미국 00.559초,
+ * 보고서 00.585초, 국내 00.989초 → 국내 브리핑이 16분 26초 대기).
+ *
+ * run 은 기다리지 않는다. safeX 는 부르는 즉시 큐에 줄을 서므로 순서만 정해지고, 앞 작업이 실패하거나
+ * 건너뛰어도 뒤 작업은 그대로 돈다. 실행일·꺼짐 판정도 잡마다 따로 한다(fireIfDue).
+ */
+function scheduleInOrder(kind: string, jobs: OrderedJob[]): void {
+  const byTime = new Map<string, (OrderedJob & { t: string })[]>();
+  for (const entry of jobs) {
+    if (!entry.job.enabled) {
+      log.info(`스케줄러: ${entry.label} 꺼짐(정시 실행·누락 보충 없음)`);
+      continue;
+    }
+    for (const t of entry.job.times) {
+      const expr = cronExpr(t);
+      const slot = byTime.get(expr) ?? [];
+      slot.push({ ...entry, t });
+      byTime.set(expr, slot);
+    }
+    log.info(`스케줄러: ${entry.label} ${describeSchedule(entry.job)}`);
+  }
+  [...byTime].forEach(([expr, slot], i) => {
+    tasks.push(
+      cron.schedule(
+        expr,
+        (firedAt) => {
+          for (const { job, label, t, run } of slot) {
+            try {
+              fireIfDue(job, firedAt, () => {
+                log.info(`정시 ${label} 수집 (${t})`);
+                run(t);
+              });
+            } catch (e) {
+              // 한 콜백을 나눠 쓰므로, 앞 잡의 예외가 뒤 잡의 정시를 지우지 않게 잡마다 막는다.
+              log.error(`정시 ${label} 시작 오류 (${t}): ${(e as Error).message}`);
+            }
+          }
+        },
+        { name: `dp-${kind}-${i}` }
+      )
+    );
+  });
+}
+
 /**
  * 현재 스케줄 설정으로 모든 정시 cron 을 등록(전 탭 복수 시각).
  *
  * 정시 cron 은 그대로 `void` 로 던진다 — 여기서 직렬화 코드를 따로 쓸 필요가 없다. LLM 탭의
  * safeRefreshX 가 이미 전역 슬롯(runLlmJob)을 타므로, 같은 시각에 걸린 작업들은 스스로 줄을
- * 선다(실제로 기본 설정의 08:00 에는 뉴스·증시(kr)·펄스가 함께 걸려 있다).
+ * 선다. 줄의 순서까지 지켜야 하는 증시·보고서만 scheduleInOrder 로 묶는다.
  * **펄스만 예외로 슬롯을 타지 않는다** — 매시간 도는 10분짜리라, 앞의 20분 작업에 막히면 그
  * 슬롯의 감시가 통째로 죽는다. 늦은 펄스는 보충 가치가 없으므로(아래 펄스 주석) 막지 않는다.
  */
 function registerCrons() {
   const s = getSchedule();
   scheduleGroup("events", s.events, "팝업/전시", () => void safeRefreshEvents("schedule"));
-  scheduleGroup("stock-kr", s.stockKr, "증시(한국장)", (t) => void safeRefreshStock("kr", "schedule", t));
-  scheduleGroup("stock-us", s.stockUs, "증시(미국장)", (t) => void safeRefreshStock("us", "schedule", t));
-  // 통합 보고서는 증시 브리핑 **뒤에** 등록한다 — 같은 분(17:00)에 걸리면 시간에 민감한 증시 브리핑이 먼저
-  // 슬롯을 잡고, 30분 안팎의 보고서가 그 뒤를 잇는다(같은 분의 cron 은 대개 등록 순서대로 발화한다 — 어긋나도 둘 다 같은 큐에 줄을 설 뿐이다).
-  scheduleGroup("report", s.report, "통합 보고서", () => void safeRunReport("schedule"));
+  // 같은 시각이면 국내증시 → 미국증시 → 통합 보고서 순서로 큐에 들어간다(2026-12-29 사용자 결정).
+  // 시간에 민감한 브리핑이 먼저 슬롯을 잡고, 30분 안팎의 보고서가 그 뒤를 잇는다.
+  scheduleInOrder("briefing", [
+    { job: s.stockKr, label: "증시(한국장)", run: (t) => void safeRefreshStock("kr", "schedule", t) },
+    { job: s.stockUs, label: "증시(미국장)", run: (t) => void safeRefreshStock("us", "schedule", t) },
+    { job: s.report, label: "통합 보고서", run: () => void safeRunReport("schedule") },
+  ]);
   // 역할 분리 구성을 남긴다. '슬롯을 하나로 줄이거나 같은 밴드에 몰아넣으면 분리가 조용히
   // 꺼진다'는 비자명 동작의 유일한 가시화 수단이라 옵션이 아니다(slot-role.ts 참고).
   log.info(describeSlotRoles("us", s.stockUs.times));
@@ -1166,6 +1225,7 @@ export const __testing = {
   formatDuration,
   attemptSucceededSince,
   checkStockCatchup,
+  scheduleInOrder,
   CATCHUP_BACKOFF_BASE_MS,
   CATCHUP_BACKOFF_MAX_MS,
   LLM_QUEUE_WAIT_SCHEDULED_MS,

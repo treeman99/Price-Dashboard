@@ -120,9 +120,10 @@ test("API: 문자 테스트 라우트·펄스 알림 필드는 없고, 보고서
 test("정기 작업: 펄스 묶음 발송 cron 은 없고, 뉴스·유튜브는 통합 보고서 일정 하나로 돈다", () => {
   const s = read("src/scheduler/scheduler.ts");
   assert.doesNotMatch(s, /dp-stock-pulse-flush|flushPulseQueue/);
-  assert.match(s, /scheduleGroup\("report", s\.report,/);
+  assert.match(s, /\{ job: s\.report, label: "통합 보고서",/);
+  assert.equal(s.match(/job: s\.report|scheduleGroup\("report"/g)?.length, 1, "보고서 정시 등록은 한 번뿐");
   assert.match(s, /\{ label: "통합 보고서", run: checkReportCatchup \}/);
-  assert.doesNotMatch(s, /scheduleGroup\("news"|scheduleGroup\("youtube"/);
+  assert.doesNotMatch(s, /scheduleGroup\("news"|scheduleGroup\("youtube"|s\.(news|youtube)\b/);
 });
 
 test("설정: 보고서 스위치(기본 꺼짐) + 세 탭 '메일로 받기'(기본 켜짐), 탭별 문자 스위치는 없다", () => {
