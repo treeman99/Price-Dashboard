@@ -81,7 +81,7 @@ export const PRIMARY_AGENT_MODEL = DEFAULT_AGENT_MODEL;
 
 /**
  * 이 모델을 지금 쓸 수 없을 때 대신 실행할 모델. **목록에 없는 모델은 null** — 대체하지 않는다
- * (로또의 claude-fable-5-1 처럼 고정 모델로 도는 호출부가 조용히 GPT 로 바뀌지 않게).
+ * (로또의 claude-fable-5-2 처럼 고정 모델로 도는 호출부가 조용히 GPT 로 바뀌지 않게).
  */
 export function fallbackModelFor(model: string): string | null {
   return AGENT_MODEL_OPTIONS.find((o) => o.id === model)?.fallbackModel ?? null;

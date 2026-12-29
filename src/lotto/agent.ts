@@ -32,13 +32,21 @@ import {
  *    한도 소진 때문에 그 주 번호가 비면 안 되므로 직전 세대로 뽑아 둔다.
  *    Claude 인증 실패(구독 OAuth 만료·로그아웃)도 같은 경로로 미룬다(isLottoAuthFailure).
  *
- * ## 모델 경계 (2026-09-05)
- * v1~v174 세대는 `claude-opus-5` 가 만들었고, v175 부터 `claude-fable-5-1` 이 이어받는다.
+ * ## 모델 경계 (2026-09-05, 2026-12-28)
+ * v1~v174 세대는 `claude-opus-5`, v175~v191 은 `claude-fable-5-1` 이 만들었고, v192 부터
+ * `claude-fable-5-2` 가 이어받는다(2026-12-28 사용자 결정, 첫 채택은 2027-01-03 주간 사이클 예정).
  * 세대별 모델은 `lotto_strategies.model` 에 그대로 남으므로(이 함수가 proposal.model 로
  * 돌려주는 값), 지표를 세대 간 비교할 때는 **이 경계를 넘는 비교인지 먼저 확인해야 한다** —
  * 모델이 바뀐 지점의 변화를 전략 개선으로 읽으면 안 된다.
  */
-export const LOTTO_AGENT_MODEL = "claude-fable-5-1";
+export const LOTTO_AGENT_MODEL = "claude-fable-5-2";
+
+/**
+ * 추론 강도. **모델 기본값에 맡기지 않고 명시한다** — Claude Code 의 기본 강도는 모델마다 달라서
+ * (5.1 은 high 로 돌았고 5.2 의 기본은 medium 이다) 비워 두면 모델을 바꿀 때 강도까지 함께 바뀐다.
+ * v175~v191 이 돌던 강도를 그대로 이어, 모델 경계에서 달라지는 것을 모델 하나로 묶는다.
+ */
+export const LOTTO_AGENT_EFFORT = "high";
 
 /**
  * 이 에이전트는 **도구가 필요 없다.** 판단 재료는 전부 프롬프트에 들어 있고, 웹을 뒤져서
@@ -359,6 +367,7 @@ export async function runLottoEvolveAgent(
       allowedTools: LOTTO_AGENT_TOOLS,
       settingSources: [],
       model: LOTTO_AGENT_MODEL, // ⚠️ getAgentModel() 을 쓰지 않는다(파일 상단 주석 참고)
+      effort: LOTTO_AGENT_EFFORT,
       maxTurns: 6,
       systemPrompt: LOTTO_AGENT_IDENTITY,
     },

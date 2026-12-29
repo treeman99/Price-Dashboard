@@ -47,7 +47,7 @@ const {
   writeUpcomingPicks,
 } = await import("./cycle.ts");
 const { __setAgentQueryDepsForTest } = await import("../util/agent-query.ts");
-const { LOTTO_AGENT_MODEL } = await import("./agent.ts");
+const { LOTTO_AGENT_EFFORT, LOTTO_AGENT_MODEL } = await import("./agent.ts");
 const { closeDb } = await import("../db/index.ts");
 
 after(() => {
@@ -188,10 +188,12 @@ test("Claude 인증 실패면 갱신을 미루고(재시도 예약·lastEvolvedR
   const before = latestStrategy();
   assert.ok(before);
   const models: unknown[] = [];
+  const efforts: unknown[] = [];
   const restoreCycle = __setCycleDepsForTest({ syncDraws: noNetworkSync, now: weekdayNoon });
   const restoreAgent = __setAgentQueryDepsForTest({
     sdkQuery: ({ options }) => {
       models.push(options.model);
+      efforts.push(options.effort);
       return authExpiredStream();
     },
   });
@@ -201,6 +203,7 @@ test("Claude 인증 실패면 갱신을 미루고(재시도 예약·lastEvolvedR
 
     assert.equal(models.length, 1, "에이전트가 한 번 불려야 한다");
     assert.equal(models[0], LOTTO_AGENT_MODEL);
+    assert.equal(efforts[0], LOTTO_AGENT_EFFORT, "추론 강도를 모델 기본값에 맡기면 안 된다");
     assert.equal(r.scoredRound, 4);
     assert.equal(r.reason, "auth-failed");
     assert.equal(r.usageLimited, false, "한도 소진과 구분돼야 한다");

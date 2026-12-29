@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  LOTTO_AGENT_EFFORT,
   LOTTO_AGENT_MODEL,
   LOTTO_AGENT_WINDOW,
   buildEvolvePrompt,
@@ -62,7 +63,7 @@ const ctx: LottoEvolveContext = {
     rationale: "기준점.",
     hypothesis: "무작위 추출.",
     author: "agent",
-    model: "claude-fable-5-1",
+    model: "claude-fable-5-2",
     createdAt: "2026-07-29T00:00:00.000Z",
   },
   latest,
@@ -78,15 +79,17 @@ const ctx: LottoEvolveContext = {
       rationale: "기준점.",
       hypothesis: "searchSteps 를 0으로 되돌리면 가중점수가 표준오차 안에서 구별되지 않을 것이다.",
       author: "agent",
-      model: "claude-fable-5-1",
+      model: "claude-fable-5-2",
       createdAt: "2026-07-29T00:00:00.000Z",
     },
   ],
 };
 
-test("모델은 프로젝트 공용 설정과 무관하게 Fable 5.1 로 고정된다", () => {
+test("모델은 프로젝트 공용 설정과 무관하게 Fable 5.2 로 고정된다", () => {
   // 사용자 요구(2026-07-29). 한도 소진 시에도 다른 모델로 갈아타지 않는다.
-  assert.equal(LOTTO_AGENT_MODEL, "claude-fable-5-1");
+  assert.equal(LOTTO_AGENT_MODEL, "claude-fable-5-2");
+  // 5.2 의 Claude Code 기본 강도는 medium 이다. v175~v191 이 돌던 high 를 명시해 이어 간다.
+  assert.equal(LOTTO_AGENT_EFFORT, "high");
 });
 
 test("프롬프트가 목표 지표·현재 사양·적용 회차를 함께 싣는다", () => {
