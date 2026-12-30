@@ -134,8 +134,10 @@ export interface StockPromptInput {
    * 블록을 통째로 뺀다 — SEC 가 죽거나 User-Agent 가 없으면 기존 프롬프트와 글자 하나 다르지 않다.
    */
   sec?: SecDigest | null;
-  /** 뉴욕장 오늘 값을 빼고 직전 마감 값을 실은 회차(us-close.ts). 없으면 지시문이 글자 하나 다르지 않다. */
+  /** 오늘 값을 빼고 직전 마감 값을 실은 회차(us-close.ts, kr-close.ts). 없으면 지시문이 글자 하나 다르지 않다. */
   priorClose?: StockPriorClose | null;
+  /** 10:00 에 여는 날(새해 첫 거래일·수능일)의 09:00~10:00 회차(kr-close.ts). 장중이 아니라 개장 전 문안을 쓴다. */
+  krLateOpen?: boolean;
 }
 
 function fmtNum(v: number | null | undefined): string {
@@ -354,7 +356,8 @@ export function krPhase(now: string, sessionDate: string | null): KrPhase {
  */
 function krOpening(input: StockPromptInput): { intro: string; market: string; us: string; fresh: string } {
   const day = input.sessionDate ?? "(거래일 미상)";
-  switch (krPhase(input.now, input.sessionDate)) {
+  if (input.priorClose) return krPriorCloseOpening(input.priorClose);
+  switch (input.krLateOpen ? "before" : krPhase(input.now, input.sessionDate)) {
     case "after":
       return {
         intro: `이 브리핑은 **한국장 마감 후 정리**다. 오늘 ${day} 정규장은 15:30 에 이미 끝났고 [확정 시세]는 마감 뒤에 조회한 값이다.
@@ -375,13 +378,33 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
       };
     default:
       return {
-        intro: `이 브리핑은 **한국장 개장 전(09:00 개장) 프리뷰**다. 오늘 ${day} 한국장을 앞두고
+        intro: `이 브리핑은 **한국장 개장 전(${input.krLateOpen ? "10:00" : "09:00"} 개장) 프리뷰**다. 오늘 ${day} 한국장을 앞두고
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 시황과 전일 마감 배경",
         us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
         fresh: "지난 24시간 안에 나온 기사",
       };
   }
+}
+
+/**
+ * 오늘 값을 빼고 직전 정규장 종가를 실은 국내 회차의 첫머리(장중, 마감 직후). 08:00·17:00 정기 회차에는 쓰이지 않는다.
+ * 장중 기사가 함께 검색되므로, 기사 속 장중 숫자와 표의 종가를 섞지 않게 못 박는다.
+ */
+function krPriorCloseOpening(p: StockPriorClose): ReturnType<typeof krOpening> {
+  const state = p.trading
+    ? `오늘 ${p.session} 정규장은 **지금 열려 거래 중이다.** 아직 마감되지 않았다.`
+    : `오늘 ${p.session} 정규장의 **종가가 아직 확정 값으로 확인되지 않았다.**`;
+  return {
+    intro: `이 브리핑은 **한국장 ${p.trading ? "장중 점검" : "점검"}**이다.
+⛔ ${state}
+${priorCloseRules(p)}
+지금까지 나온 것 가운데
+알아야 할 사실을 정리한다.`,
+    market: `코스피·코스닥 오늘 시황과 직전 거래일(${p.asOf}) 마감 배경`,
+    us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
+    fresh: `오늘(${p.session}) 나온 기사`,
+  };
 }
 
 /**
@@ -442,10 +465,10 @@ function usPriorCloseIntro(p: StockPriorClose, lead: string): string {
     : `뉴욕 ${p.session} 세션은 거래 중이 아니지만 그 **종가가 아직 확정 값으로 반영되지 않았다.**`;
   return `${lead}
 ⛔ ${state}
-${usPriorCloseRules(p)}`;
+${priorCloseRules(p)}`;
 }
 
-function usPriorCloseRules(p: StockPriorClose): string {
+function priorCloseRules(p: StockPriorClose): string {
   return `⛔ [확정 시세] 표와 보유 종목의 가격·등락률·손익은 전부 **${p.asOf} 마감 값**이다. 현재가가 아니다 — 인용할 때 그 날짜를 밝혀라.
 ⛔ 기사에 나온 ${p.session} 거래 중 가격·등락률을 **종가나 마감 결과로 쓰지 마라.** 꼭 필요하면 "장중"이라고 밝히고 기사에 적힌 시각을 함께 적어라.
    표의 마감 값과 장중 값을 이어 붙여 새 등락률을 계산하지도 마라.`;
@@ -463,7 +486,7 @@ function usCloseSection(input: StockPromptInput): string {
     input.sessionDate ?? "(거래일 미상)"
   })의 마감 결산**이다.
 이미 **확정된 결과**만 다뤄라. **오늘 밤 개장 전망은 담지 마라** — 오늘 오후에 별도의
-'개장 프리뷰' 브리핑이 따로 나가므로, 여기서 전망을 쓰면 같은 내용이 하루 두 번 반복된다.${input.priorClose ? `\n${usPriorCloseRules(input.priorClose)}` : ""}
+'개장 프리뷰' 브리핑이 따로 나가므로, 여기서 전망을 쓰면 같은 내용이 하루 두 번 반복된다.${input.priorClose ? `\n${priorCloseRules(input.priorClose)}` : ""}
 
 ${US_TOOL_RULE}
 
