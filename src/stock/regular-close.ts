@@ -16,7 +16,7 @@ import type { StockPoint } from "../../shared/types.ts";
 const AFTER_MARKET_START = "2026-09-14";
 
 /** 마감 직후 15:30 봉이 늦게 올 수 있는 시간(분). 이 안에는 '장중 값'으로 본다. */
-const SETTLE_MINUTES = 10;
+export const SETTLE_MINUTES = 10;
 
 /**
  * 지난 날짜의 정규장 종가와 일별 값이 이보다 벌어지면 붙이지 않는다. 액면분할·증자 뒤에는 일별 차트만
@@ -68,7 +68,7 @@ export function groupMinuteRows(rows: RawMinuteRow[]): Map<string, Bar[]> {
 const isFlat = (b: Bar | undefined): boolean => !!b && b.open === b.high && b.high === b.low && b.low === b.close;
 
 /** 수능일(11월 셋째 목요일)은 10:00~16:30 이다. */
-function isExamDay(date: string): boolean {
+export function isExamDay(date: string): boolean {
   const d = new Date(`${date}T00:00:00Z`);
   const day = d.getUTCDate();
   return d.getUTCMonth() === 10 && d.getUTCDay() === 4 && day >= 15 && day <= 21;
@@ -103,7 +103,7 @@ export function kstParts(now: Date): { date: string; hm: number } {
   return { date: iso.slice(0, 10), hm: Number(iso.slice(11, 13) + iso.slice(14, 16)) };
 }
 
-function addMinutes(hm: number, n: number): number {
+export function addMinutes(hm: number, n: number): number {
   const t = Math.floor(hm / 100) * 60 + (hm % 100) + n;
   return Math.floor(t / 60) * 100 + (t % 60);
 }

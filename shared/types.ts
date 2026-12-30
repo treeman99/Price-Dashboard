@@ -816,7 +816,7 @@ export interface StockSnapshot {
   positions?: StockPositionReview[];
   /** 시세가 모두 실패해 메일을 미룬 회차면 true. 이 스냅샷은 '결산 완료'로 치지 않는다(stock.ts lastSettled). */
   quoteOutage?: true;
-  /** 뉴욕장의 오늘 값을 빼고 직전 마감 값을 실은 회차에만 있다(미국만). 문구는 shared/stock.ts priorCloseNotice. */
+  /** 거래소의 오늘 값을 빼고 직전 마감 값을 실은 회차에만 있다. 문구는 shared/stock.ts priorCloseNotice. */
   priorClose?: StockPriorClose & { at: string };
   /** 포지션 점검의 펄스를 읽기 시작한 시각(국내 = 직전 브리핑). 없으면 지난 24시간이다. */
   pulseSince?: string;
@@ -824,11 +824,11 @@ export interface StockSnapshot {
   unreportedPulses?: UnreportedPulses;
 }
 
-/** 오늘 뉴욕 세션의 확정 전 값을 빼고 직전 마감 값을 쓴 사실(src/stock/us-close.ts). */
+/** 오늘 세션의 확정 전 값을 빼고 직전 마감 값을 쓴 사실(src/stock/us-close.ts, kr-close.ts). */
 export interface StockPriorClose {
   /** 실은 시세의 거래일 YYYY-MM-DD. */
   asOf: string;
-  /** 뺀 값의 거래일(뉴욕 날짜). */
+  /** 뺀 값의 거래일(거래소 날짜). */
   session: string;
   /** 회차를 시작한 때 정규장이 열려 있었는지. 반장이 끝난 뒤처럼 확정만 덜 됐으면 false. */
   trading: boolean;

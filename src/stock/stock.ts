@@ -31,6 +31,7 @@ import {
   markClosedIfNoSession,
 } from "./calendar.ts";
 import { usClose, type UsClose } from "./us-close.ts";
+import { krClose, type KrClose } from "./kr-close.ts";
 import {
   curateStock,
   emptySnapshot,
@@ -240,22 +241,31 @@ export function indexCards(rows: Array<{ name: string; points: StockPoint[] }>):
   });
 }
 
-/** 브리핑용 종목 시계열. 미국은 마감된 거래일까지만 쓴다(us-close.ts). */
+/** 이 회차의 마감 기준. kr 은 국내 브리핑에만 있다 — 미국 브리핑의 국내 참고 종목은 조회한 값 그대로다. */
+interface Closes {
+  us: UsClose;
+  kr: KrClose | null;
+}
+
+/** 브리핑용 종목 시계열. 마감된 거래일까지만 쓴다(us-close.ts, kr-close.ts). */
 async function briefingHistory(
   quoteCode: string,
   market: StockMarket,
-  us: UsClose,
+  closes: Closes,
   stored?: ReadonlyMap<string, number>
 ): Promise<StockPoint[]> {
-  if (market === "kr") return fetchHistory(quoteCode, market, HISTORY_DAYS, { stored });
-  return us.settle(await fetchHistory(quoteCode, market, HISTORY_DAYS + 1), HISTORY_DAYS);
+  const points = await fetchHistory(quoteCode, market, HISTORY_DAYS + 1, { stored });
+  return settleWith(closes, market, points);
+}
+
+function settleWith(closes: Closes, market: StockMarket, points: StockPoint[]): StockPoint[] {
+  return closes[market]?.settle(points, HISTORY_DAYS) ?? points.slice(-HISTORY_DAYS);
 }
 
 /** 브리핑용 지수 시계열. 기준은 briefingHistory 와 같다. */
-async function indexHistory(market: StockMarket, us: UsClose): ReturnType<typeof fetchIndexHistory> {
-  if (market === "kr") return fetchIndexHistory(market, HISTORY_DAYS);
+async function indexHistory(market: StockMarket, closes: Closes): ReturnType<typeof fetchIndexHistory> {
   const rows = await fetchIndexHistory(market, HISTORY_DAYS + 1);
-  return rows.map((r) => ({ ...r, points: us.settle(r.points, HISTORY_DAYS) }));
+  return rows.map((r) => ({ ...r, points: settleWith(closes, market, r.points) }));
 }
 
 /**
@@ -270,9 +280,9 @@ async function indexHistory(market: StockMarket, us: UsClose): ReturnType<typeof
  * 실패는 빈 배열이다. 휴장 스냅샷 저장과 슬롯 종료 처리는 **어떤 경우에도** 진행돼야 한다 —
  * 여기서 throw 하면 catch-up 이 30분마다 휴장 수집을 무한 재시도한다.
  */
-async function gatherHolidayIndices(market: StockMarket, us: UsClose): Promise<StockIndex[]> {
+async function gatherHolidayIndices(market: StockMarket, closes: Closes): Promise<StockIndex[]> {
   try {
-    return indexCards(await indexHistory(market, us));
+    return indexCards(await indexHistory(market, closes));
   } catch (e) {
     log.warn(`휴장일 지수 조회 실패 [${market}]: ${(e as Error).message} → 지수 없이 휴장 스냅샷 저장`);
     return [];
@@ -294,22 +304,33 @@ interface Gathered {
  * 종목별 try/catch 로 **실패를 격리**한다 — 한 종목이 죽어도 브리핑 전체가 날아가면 안 된다.
  * quote.ts 가 호출마다 config.stockFetchDelayMs 를 sleep 하므로 여기서는 순차 호출만 지킨다.
  */
-async function gather(market: StockMarket, us: UsClose): Promise<Gathered> {
+async function gather(market: StockMarket, closes: Closes): Promise<Gathered> {
   const tickers = listStocks(market);
   const quotes: StockQuoteRow[] = [];
   const histories = new Map<string, StockPoint[]>();
 
+  const fetched: StockPoint[][] = [];
   for (const t of tickers) {
-    let points: StockPoint[] = [];
     try {
-      points = await briefingHistory(t.quoteCode, market, us, regularCloses(t.id));
+      fetched.push(await fetchHistory(t.quoteCode, market, HISTORY_DAYS + 1, { stored: regularCloses(t.id) }));
+    } catch (e) {
+      log.warn(`증시 시세 조회 실패 [${market}] ${t.name}(${t.symbol}): ${(e as Error).message}`);
+      fetched.push([]);
+    }
+  }
+  // 국내 마감 직후에는 모든 등록 종목의 종가가 확인돼야 오늘 값을 쓴다 — 종목마다 기준일이 갈리지 않게 먼저 정한다.
+  closes.kr?.confirm(fetched);
+
+  for (const [i, t] of tickers.entries()) {
+    let points = settleWith(closes, market, fetched[i]);
+    try {
       if (points.length) {
         // 저장은 종목별로 — upsertStockPoints 가 자체 트랜잭션을 열기 때문에
         // 여러 종목을 하나의 큰 트랜잭션으로 묶으면 중첩 BEGIN 으로 throw 한다.
         upsertStockPoints(t.id, points, "naver");
       }
     } catch (e) {
-      log.warn(`증시 시세 조회 실패 [${market}] ${t.name}(${t.symbol}): ${(e as Error).message}`);
+      log.warn(`증시 시세 저장 실패 [${market}] ${t.name}(${t.symbol}): ${(e as Error).message}`);
       points = [];
     }
     const last = lastPoint(points);
@@ -333,7 +354,7 @@ async function gather(market: StockMarket, us: UsClose): Promise<Gathered> {
   const indexHistories = new Map<string, StockPoint[]>();
   let indexPoints: StockPoint[] = [];
   try {
-    for (const idx of await indexHistory(market, us)) {
+    for (const idx of await indexHistory(market, closes)) {
       const last = lastPoint(idx.points);
       indexHistories.set(idx.name, idx.points);
       if (idx.points.length > indexPoints.length) indexPoints = idx.points;
@@ -516,7 +537,7 @@ async function searchWatchItem(
 async function verifyWatchlist(
   items: StockWatchItem[],
   market: StockMarket,
-  us: UsClose
+  closes: Closes
 ): Promise<VerifiedWatchlist> {
   const kept: StockWatchItem[] = [];
   let dropped = 0;
@@ -545,7 +566,7 @@ async function verifyWatchlist(
       const points = await briefingHistory(
         hit.quoteCode,
         hit.market,
-        us,
+        closes,
         registered ? regularCloses(registered.id) : undefined
       );
       const last = lastPoint(points);
@@ -778,7 +799,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     ensureSeedTickers();
     log.info(`증시 역할 판정 [${market}] role=${role} ← ${roleReason}`);
 
-    const us = await usClose(now);
+    const closes: Closes = { us: await usClose(now), kr: market === "kr" ? await krClose(now) : null };
 
     // ── 1. 휴장 / 중복 결산 체크 (LLM 호출 전에 — 여기서 접으면 토큰을 한 푼도 쓰지 않는다) ──
     //
@@ -812,7 +833,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       // slot 도 싣는다(슬롯이 1개인 구성에서는 이것만으로 게이트가 닫힌다). 슬롯이 2개면
       // 파일이 하나뿐이라 뒤 런이 앞 런의 slot 을 덮어쓰므로, 최종 방어선은 아래 SLOT_HANDLED 원장이다.
       // 휴장이어도 지수는 싣는다 — 최종 거래일 종가 기준(gatherHolidayIndices 주석).
-      const holidayIndices = await gatherHolidayIndices(market, us);
+      const holidayIndices = await gatherHolidayIndices(market, closes);
       const snap = holidaySnapshot(
         market,
         today,
@@ -842,9 +863,9 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
     const sessionDate = closed.sessionDate;
 
     // ── 2. 확정 시세 수집 ──
-    const g = await gather(market, us);
-    const prior = market === "us" ? us.prior() : null;
-    if (prior) log.info(`증시 시세 기준 [us] ${prior.session} 값은 확정 전이라 빼고 ${prior.asOf} 마감 값을 쓴다(${prior.trading ? "거래 중" : "거래 중 아님"})`);
+    const g = await gather(market, closes);
+    const prior = closes[market]?.prior() ?? null;
+    if (prior) log.info(`증시 시세 기준 [${market}] ${prior.session} 값은 확정 전이라 빼고 ${prior.asOf} 마감 값을 쓴다(${prior.trading ? "거래 중" : "거래 중 아님"})`);
 
     // ── 2-b. 실증 휴장 폴백 (달력이 놓친 휴장의 마지막 방어선) ──
     // 이 판정은 "시세 시계열에 sessionDate 데이터가 **이미 존재하는가**"를 본다.
@@ -921,11 +942,12 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       macroPulses: krPulse?.macro,
       sec,
       priorClose: prior,
+      krHours: closes.kr?.hours,
     });
 
     // ── 4. 검증: watchlist 시세 사후 조회 ──
     const verified =
-      curated.source === "llm" ? await verifyWatchlist(curated.watchlist, market, us) : null;
+      curated.source === "llm" ? await verifyWatchlist(curated.watchlist, market, closes) : null;
     const snapshot = withUnreportedPulses(
       {
         ...curated,
