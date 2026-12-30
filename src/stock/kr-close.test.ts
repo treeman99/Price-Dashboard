@@ -178,7 +178,11 @@ test("★ 새해 첫 거래일: 10:00 전에는 '거래 중'이라고 하지 않
 
   const morning = await brief("2027-01-04T08:00", "2027-01-04", { slot: "08:00", bars: FLAT });
   assert.ok(!("priorClose" in morning));
-  assert.match(prompt, /개장 전\(09:00 개장\) 프리뷰/, "정기 회차 문안은 그대로다");
+  assert.match(prompt, /개장 전\(10:00 개장\) 프리뷰/);
+
+  const evening = await brief("2027-01-04T17:00", "2027-01-04", { day, index, bars: [...FLAT, ["20270104153000", 176000, 176000, 176000, 176000]] });
+  assert.equal(evening.analyses[0].close, 176000);
+  assert.match(prompt, /2027-01-04 정규장은 15:30 에 이미 끝났고/);
 });
 
 test("krClose — 수능일 10:00~16:30, 휴장일, 달력이 모르는 휴장", async () => {
@@ -191,7 +195,9 @@ test("krClose — 수능일 10:00~16:30, 휴장일, 달력이 모르는 휴장",
   };
   const exam = ["2026-11-18", "2026-11-19"];
   assert.equal(await state("2026-11-19T09:30", exam), null);
-  assert.equal((await at("2026-11-19T09:30")).lateOpen, true);
+  assert.deepEqual((await at("2026-11-19T08:00")).hours, { open: 1000, close: 1630 });
+  assert.deepEqual((await at("2027-01-04T08:00")).hours, { open: 1000, close: 1530 });
+  assert.deepEqual((await at("2027-01-05T08:00")).hours, { open: 900, close: 1530 });
   assert.equal((await state("2026-11-19T10:00", exam))?.trading, true);
   assert.equal((await state("2026-11-19T16:00", exam))?.trading, true);
   assert.equal((await state("2026-11-19T16:32", exam))?.trading, false);
@@ -201,6 +207,18 @@ test("krClose — 수능일 10:00~16:30, 휴장일, 달력이 모르는 휴장",
   assert.equal(await state("2026-12-26T14:00", ["2026-12-24"]), null);
   // 정규장 시각인데 오늘 값이 없으면(임시 휴장, 첫 체결 전) '거래 중'이라고 하지 않는다.
   assert.equal((await state("2026-12-30T14:00", ["2026-12-29"]))?.trading, false);
+});
+
+test("★ 수능일 지시문은 10:00~16:30 을 쓴다", async () => {
+  const at = async (time: string, bars?: BarRow[]) => {
+    await brief(`2026-11-19T${time}`, "2026-11-19", { day: ["20261119", 170000, 1], index: ["20261119", 5000, 1], bars });
+    return prompt;
+  };
+  assert.match(await at("08:00"), /개장 전\(10:00 개장\) 프리뷰/);
+  assert.match(await at("14:00"), /정규장\(10:00~16:30\)은 \*\*지금 열려 거래 중이다/);
+  const after = await at("17:00", [["20261119163000", 170000, 170000, 170000, 170000]]);
+  assert.match(after, /정규장은 16:30 에 이미 끝났고/);
+  assert.doesNotMatch(after, /15:30/);
 });
 
 test("보유 종목(화면·펄스)은 장중에도 현재가 그대로다", async () => {

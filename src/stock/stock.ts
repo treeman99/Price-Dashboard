@@ -942,7 +942,7 @@ export async function refreshStock(opts: RefreshStockOptions): Promise<StockSnap
       macroPulses: krPulse?.macro,
       sec,
       priorClose: prior,
-      krLateOpen: closes.kr?.lateOpen,
+      krHours: closes.kr?.hours,
     });
 
     // ── 4. 검증: watchlist 시세 사후 조회 ──

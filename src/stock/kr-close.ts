@@ -1,6 +1,7 @@
 import type { StockPoint, StockPriorClose } from "../../shared/types.ts";
 import { isMarketClosed } from "./calendar.ts";
 import { SETTLE_MINUTES, addMinutes, isExamDay, kstParts } from "./regular-close.ts";
+import type { KrHours } from "./curate.ts";
 import type { UsClose } from "./us-close.ts";
 
 /**
@@ -14,11 +15,11 @@ import type { UsClose } from "./us-close.ts";
 export interface KrClose extends UsClose {
   /** 마감 직후(SETTLE_MINUTES 분)에만 뜻이 있다: 등록 종목의 오늘 종가가 모두 확인됐으면 오늘 값을 쓰기로 정한다. settle 보다 먼저 부른다. */
   confirm(histories: StockPoint[][]): void;
-  /** 10:00 에 여는 날의 09:00~10:00 에 시작했는지. 아직 개장 전이다. */
-  lateOpen: boolean;
+  /** 이 날 정규장의 시작·마감(HHmm). 지시문의 거래 시간도 이 값을 쓴다. */
+  hours: KrHours;
 }
 
-/** 새해 첫 거래일은 10:00 에 연다. */
+/** 새해 첫 거래일은 10:00 에 열고 15:30 에 끝난다(거래소 공시). */
 async function isFirstSessionOfYear(date: string): Promise<boolean> {
   if (!date.slice(5).startsWith("01-")) return false;
   for (let day = Number(date.slice(8)) - 1; day > 0; day--) {
@@ -45,7 +46,7 @@ export async function krClose(now: Date): Promise<KrClose> {
   let sawToday = false;
 
   return {
-    lateOpen: before && hm >= 900,
+    hours: { open: openHm, close: closeHm },
     confirm(histories) {
       if (!settling) return;
       const today = histories.flatMap((points) => points.filter((p) => p.date === session));
