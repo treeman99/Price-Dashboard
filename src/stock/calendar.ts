@@ -267,11 +267,11 @@ function fromLunar(year: number, month: number, day: number, from: string, to: s
 
 /** 대체공휴일 규칙. */
 type SubstituteRule =
-  /** 대체 없음 — 신정·현충일·제헌절. */
+  /** 대체 없음 — 신정·현충일. */
   | "none"
-  /** 토·일과 겹치면 대체 — 삼일절·광복절·개천절·한글날·부처님오신날·성탄절. */
+  /** 토·일과 겹치면 대체 — 부처님오신날·성탄절, 2025년까지의 국경일. */
   | "weekend"
-  /** 토·일 **또는 다른 공휴일**과 겹치면 대체 — 어린이날 전용(아래 주석 참고). */
+  /** 토·일 **또는 다른 공휴일**과 겹치면 대체 — 어린이날, 2026년부터 국경일·노동절(아래 주석 참고). */
   | "weekendOrOverlap";
 
 interface KrBaseHoliday {
@@ -284,7 +284,7 @@ const krCache = new Map<number, Map<string, string>>();
 
 /**
  * 해당 연도의 KRX **공휴일** → 사유. 순수 함수(네트워크 없음).
- * 근로자의날·연말 폐장일 같은 '공휴일이 아닌 휴장일'은 krExchangeExtras 가 따로 더한다.
+ * 2025년까지의 근로자의날·연말 폐장일 같은 '공휴일이 아닌 휴장일'은 krExchangeExtras 가 따로 더한다.
  *
  * 아래 규칙은 전부 네이버 시세(삼성전자 005930 일별 차트) **2021-01-01~2026-07-16** 실거래일로
  * 백테스트했다 — 대상 평일 1445일 중 1437일 일치, 위양성 0, 위음성 8(전부 임시공휴일/선거일 → 원장 관할).
@@ -301,7 +301,15 @@ const krCache = new Map<number, Map<string, string>>();
  *  · 토·일 대체: 2024-05-06(어린이날 일) ✓, 2025-03-03(삼일절 토) ✓, 2026-03-02(삼일절 일) ✓
  *  · **어린이날 '다른 공휴일과 겹침' 대체**: 2025-05-05 는 어린이날이자 부처님오신날인데
  *    둘 다 월요일이라 주말 규칙으로는 대체가 안 나온다. 그런데 2025-05-06(화)은 실제로 휴장이었다 ✓
- *    → 어린이날에만 있는 '토요일 또는 다른 공휴일과 겹치는 경우' 조항이 실재함을 실측으로 확인.
+ *    → '다른 공휴일과 겹치는 경우' 조항이 실재함을 실측으로 확인.
+ *
+ * 2026년부터는 「관공서의 공휴일에 관한 규정」(대통령령 제36290호, 2026-04-30 개정) 제3조 제1항을 따른다.
+ *  · 제1호: 국경일(제헌절 포함)·부처님오신날·노동절·어린이날·성탄절이 토·일과 겹치면 대체
+ *  · 제2호: 설·추석 연휴는 일요일과 겹칠 때만 대체
+ *  · 제3호: 신정·현충일을 뺀 공휴일이 평일에 다른 공휴일과 겹치면 대체. 겹친 날 하나에 대체는 하루다
+ *    (거래소 휴장일 자료: 2025-05-05 → 05-06 하루, 2028-10-03 추석·개천절 → 10-05 하루).
+ *    날짜가 만날 수 있는 짝은 추석과 개천절·한글날, 부처님오신날과 노동절·어린이날뿐이라, 짝마다 한쪽
+ *    (국경일·노동절·어린이날)에만 겹침 규칙을 걸어 하루만 나오게 한다. 부처님오신날에도 걸면 이틀이 된다.
  */
 export function krHolidays(year: number): Map<string, string> {
   const hit = krCache.get(year);
@@ -311,14 +319,17 @@ export function krHolidays(year: number): Map<string, string> {
   /** 연휴(설·추석) — 연휴 전체가 일요일과 겹치는지로 대체를 판정하므로 런 단위로 따로 든다. */
   const runs: { name: string; days: string[] }[] = [];
 
+  // 겹침 대체는 2025년까지 어린이날에만 걸어 둔다 — 지난 계산을 바꾸지 않는다.
+  const nationalDay: SubstituteRule = year >= 2026 ? "weekendOrOverlap" : "weekend";
+
   // ── 양력 고정 공휴일 ──
   base.push({ date: `${year}-01-01`, name: "신정", rule: "none" });
-  base.push({ date: `${year}-03-01`, name: "삼일절", rule: "weekend" });
+  base.push({ date: `${year}-03-01`, name: "삼일절", rule: nationalDay });
   base.push({ date: `${year}-05-05`, name: "어린이날", rule: "weekendOrOverlap" });
   base.push({ date: `${year}-06-06`, name: "현충일", rule: "none" });
-  base.push({ date: `${year}-08-15`, name: "광복절", rule: "weekend" });
-  base.push({ date: `${year}-10-03`, name: "개천절", rule: "weekend" });
-  base.push({ date: `${year}-10-09`, name: "한글날", rule: "weekend" });
+  base.push({ date: `${year}-08-15`, name: "광복절", rule: nationalDay });
+  base.push({ date: `${year}-10-03`, name: "개천절", rule: nationalDay });
+  base.push({ date: `${year}-10-09`, name: "한글날", rule: nationalDay });
   // 성탄절·부처님오신날의 대체공휴일은 2023년 시행령 개정으로 **신설**됐다. 그 전엔 없었다.
   // 실측으로 경계를 확정: 2021-12-27·2022-12-26(성탄절 대체 자리)과 2022-05-09(부처님오신날 대체 자리)은
   // 전부 정상 거래일이었고, 2023-05-29 부터 휴장이다. 가드 없이 전 연도에 적용하면 과거 조회에서
@@ -326,11 +337,13 @@ export function krHolidays(year: number): Map<string, string> {
   const subst2023: SubstituteRule = year >= 2023 ? "weekend" : "none";
   base.push({ date: `${year}-12-25`, name: "성탄절", rule: subst2023 });
 
-  // 제헌절은 2008년 공휴일에서 빠졌다가 2026년 재지정됐다.
+  // 제헌절은 2008년 공휴일에서 빠졌다가 2026년 재지정됐고, 노동절(옛 근로자의날)도 2026년 공휴일이 됐다
+  // (공휴일에 관한 법률 제2조 제1호·제5호). 둘 다 대체공휴일 대상이라 2027-05-03·2027-07-19 가 휴장이다.
   // 실측: 2023·2024·2025-07-17 은 전부 거래일 ✓ / 2026-07-17(금)은 거래 없음 ✓
-  // [검증필요] 대체공휴일 적용 여부가 불명확하다. 2026-07-17 은 금요일이라 실측으로 판별할 수 없어
-  // 일단 '대체 없음'으로 둔다. 7/17 이 주말인 첫 해는 2027(토)이라 그때 실측으로 확정해야 한다.
-  if (year >= 2026) base.push({ date: `${year}-07-17`, name: "제헌절", rule: "none" });
+  if (year >= 2026) {
+    base.push({ date: `${year}-05-01`, name: "노동절", rule: nationalDay });
+    base.push({ date: `${year}-07-17`, name: "제헌절", rule: nationalDay });
+  }
 
   // ── 음력 공휴일 ──
   // 설날은 양력 1/21~2/21 에만 온다. 스캔 구간을 넉넉히 잡아 경계에서 놓치지 않게 한다.
@@ -402,7 +415,8 @@ export function krHolidays(year: number): Map<string, string> {
 
 /**
  * 특일정보가 주지 않는 KRX 고유 휴장일. **KRX 휴장 ≠ 공휴일**이라 반드시 더해야 한다.
- *  · 근로자의날(5/1): 공휴일이 아니지만 휴장. 2024-05-01(수) 거래 없음으로 확인 ✓
+ *  · 근로자의날(5/1): 2025년까지는 공휴일이 아니지만 휴장. 2024-05-01(수) 거래 없음으로 확인 ✓
+ *    2026년부터는 공휴일(노동절)이라 krHolidays 가 대체 휴장까지 계산한다.
  *  · 연말 폐장일: 12월 **마지막 영업일**이 휴장이다. 12/31 이 주말이면 그 앞 평일로 당겨진다.
  *    2021-12-31(금) ✓, 2024-12-31(화) ✓, 2022 는 12/31 이 토요일이라 12/30(금) 휴장 ✓ 로 확인.
  */
@@ -410,7 +424,7 @@ function krExchangeExtras(year: number): { date: string; name: string }[] {
   const out: { date: string; name: string }[] = [];
   const mayDay = `${year}-05-01`;
   // 5/1 이 주말이면 이미 주말 컷에 걸려 휴장 개념 자체가 무의미하다.
-  if (!isWeekend(mayDay)) out.push({ date: mayDay, name: "근로자의날(휴장)" });
+  if (year < 2026 && !isWeekend(mayDay)) out.push({ date: mayDay, name: "근로자의날(휴장)" });
 
   let yearEnd = `${year}-12-31`;
   while (isWeekend(yearEnd)) yearEnd = addDays(yearEnd, -1);

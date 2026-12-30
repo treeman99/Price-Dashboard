@@ -115,11 +115,10 @@ test("isMarketClosed — us 휴장일/거래일", async () => {
   assert.deepEqual(await isMarketClosed("us", "2026-07-17"), { closed: false, reason: null });
 });
 
-test("isMarketClosed — kr 근로자의날은 공휴일이 아니어도 휴장", async () => {
-  // 2026-05-01 은 금요일. 특일정보 키 없이도 KRX 보정으로 잡혀야 한다. ✓ 2024-05-01 거래 없음
-  const r = await isMarketClosed("kr", "2026-05-01");
-  assert.equal(r.closed, true);
-  assert.match(r.reason ?? "", /근로자의날/);
+test("isMarketClosed — kr 5월 1일: 2025년까지는 거래소 휴장일, 2026년부터는 공휴일(노동절)", async () => {
+  // ✓ 2024-05-01 거래 없음
+  assert.deepEqual(await isMarketClosed("kr", "2024-05-01"), { closed: true, reason: "근로자의날(휴장)" });
+  assert.deepEqual(await isMarketClosed("kr", "2026-05-01"), { closed: true, reason: "노동절" });
 });
 
 test("isMarketClosed — kr 연말 폐장일은 12월 마지막 영업일", async () => {
@@ -189,7 +188,7 @@ test("nextKrSessionDate — 주말이면 다음 거래일", async () => {
   assert.equal(await nextKrSessionDate(at), "2026-07-20");
 });
 
-test("nextKrSessionDate — 근로자의날은 건너뛴다", async () => {
+test("nextKrSessionDate — 노동절은 건너뛴다", async () => {
   // 2026-05-01(금) 휴장 → 5/2(토)·5/3(일) 건너뛰고 5/4(월)
   const at = new Date("2026-05-01T08:00:00+09:00");
   assert.equal(await nextKrSessionDate(at), "2026-05-04");
@@ -304,6 +303,42 @@ test("krHolidays — 대체공휴일 연쇄: 앞 대체가 막으면 다음 평�
   // 두 대체가 서로 다른 자리를 잡아야 한다(같은 날에 겹쳐 하나가 사라지면 안 된다).
   assert.equal(krHolidays(2027).get("2027-10-04"), "개천절 대체공휴일");
   assert.equal(krHolidays(2027).get("2027-10-11"), "한글날 대체공휴일");
+});
+
+test("krHolidays — 노동절·제헌절은 2026년부터 토·일과 겹치면 대체", () => {
+  assert.equal(krHolidays(2027).get("2027-05-03"), "노동절 대체공휴일"); // 5/1 토
+  assert.equal(krHolidays(2027).get("2027-07-19"), "제헌절 대체공휴일"); // 7/17 토
+  assert.equal(krHolidays(2033).get("2033-05-02"), "노동절 대체공휴일"); // 5/1 일
+  assert.equal(krHolidays(2033).get("2033-07-18"), "제헌절 대체공휴일"); // 7/17 일
+  // 2021-05-01·2022-05-01·2022-07-17 도 주말이지만 그때는 공휴일이 아니었다.
+  for (const d of ["2021-05-03", "2022-05-02", "2022-07-18"]) assert.equal(krHolidays(Number(d.slice(0, 4))).get(d), undefined);
+});
+
+test("krHolidays — 평일에 겹친 공휴일은 2026년부터 대체 하루", () => {
+  // 2028-10-03(화)은 추석이자 개천절 → 연휴(10/2~4) 뒤 10/5 하루만
+  assert.equal(krHolidays(2028).get("2028-10-05"), "개천절 대체공휴일");
+  assert.equal(krHolidays(2028).get("2028-10-06"), undefined);
+});
+
+/** 계산으로 알 수 없어 원장에 직접 넣어야 하는 임시공휴일·선거일. */
+const NOT_COMPUTABLE = [
+  "2022-03-09", "2022-06-01", "2023-10-02", "2024-04-10", "2024-10-01", "2025-01-27", "2025-06-03", "2026-06-03",
+];
+
+test("★ 국내 휴장일 — 한국거래소 휴장일 자료(2021~2029)와 하루씩 같다", async () => {
+  // open.krx.co.kr 휴장일 화면의 자료(2026-12-30 조회). 2027년부터는 공지 전 값이라, 공지가 나오면 다시 맞춘다.
+  const krx = JSON.parse(fs.readFileSync(new URL("./__fixtures__/krx-holidays.json", import.meta.url), "utf8")) as Record<string, string[]>;
+  const missing: string[] = [];
+  let days = 0;
+  for (let t = Date.parse("2021-01-01"); t < Date.parse("2030-01-01"); t += 86_400_000, days++) {
+    const date = new Date(t).toISOString().slice(0, 10);
+    const official = isWeekend(date) || krx[date.slice(0, 4)].includes(date.slice(5));
+    const { closed } = await isMarketClosed("kr", date);
+    if (official && !closed) missing.push(date);
+    else assert.equal(closed, official, `${date} 을 휴장으로 잘못 본다`);
+  }
+  assert.equal(days, 3287);
+  assert.deepEqual(missing, NOT_COMPUTABLE);
 });
 
 test("krHolidays — 순수 함수: 네트워크 없이 같은 값을 돌려준다", () => {
