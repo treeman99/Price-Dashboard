@@ -136,8 +136,8 @@ export interface StockPromptInput {
   sec?: SecDigest | null;
   /** 오늘 값을 빼고 직전 마감 값을 실은 회차(us-close.ts, kr-close.ts). 없으면 지시문이 글자 하나 다르지 않다. */
   priorClose?: StockPriorClose | null;
-  /** 10:00 에 여는 날(새해 첫 거래일·수능일)의 09:00~10:00 회차(kr-close.ts). 장중이 아니라 개장 전 문안을 쓴다. */
-  krLateOpen?: boolean;
+  /** 국내 정규장 시간(kr-close.ts). 새해 첫 거래일과 수능일은 다르다. 없으면 09:00~15:30. */
+  krHours?: KrHours;
 }
 
 function fmtNum(v: number | null | undefined): string {
@@ -335,14 +335,25 @@ function importantMark(item: string): string {
   return IMPORTANT_8K_ITEMS.has(item) ? "★" : "";
 }
 
-/** 한국장 브리핑이 도는 시점 — 그날 정규장(09:00~15:30) 기준. 거래일이 오늘이 아니면 개장 전이다. */
+/** 한국장 브리핑이 도는 시점 — 그날 정규장(보통 09:00~15:30) 기준. 거래일이 오늘이 아니면 개장 전이다. */
 export type KrPhase = "before" | "open" | "after";
 
-export function krPhase(now: string, sessionDate: string | null): KrPhase {
+/** 정규장의 시작·마감(HHmm). */
+export interface KrHours {
+  open: number;
+  close: number;
+}
+
+const KR_HOURS: KrHours = { open: 900, close: 1530 };
+
+/** 1530 → "15:30" */
+const hhmm = (hm: number): string => `${String(Math.floor(hm / 100)).padStart(2, "0")}:${String(hm % 100).padStart(2, "0")}`;
+
+export function krPhase(now: string, sessionDate: string | null, hours: KrHours = KR_HOURS): KrPhase {
   const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/.exec(now);
   if (!m || m[1] !== sessionDate) return "before";
-  const minute = Number(m[2]) * 60 + Number(m[3]);
-  return minute < 9 * 60 ? "before" : minute < 15 * 60 + 30 ? "open" : "after";
+  const hm = Number(m[2] + m[3]);
+  return hm < hours.open ? "before" : hm < hours.close ? "open" : "after";
 }
 
 /**
@@ -352,15 +363,17 @@ export function krPhase(now: string, sessionDate: string | null): KrPhase {
  * 12-18 17:00 조건으로 끝까지 한 번씩 돌려 보니, 옛 문안은 "오전 9시 개장 전 기준"으로 전날 장을 설명했고(당일 기사 15건 중 7건)
  * 시각을 맞춘 문안은 당일 마감을 다뤘다(20건 중 17건). 검색을 건너뛰는 문제(researchBriefing)의 원인이라는 근거는 없다 —
  * 옛 문안으로도 22회 모두 검색을 시작했다.
- * ⚠️ before 문구는 08:00 브리핑 그대로다 — 바꾸면 아침 브리핑이 함께 달라진다.
+ * ⚠️ before 문구는 08:00 브리핑 그대로다 — 바꾸면 아침 브리핑이 함께 달라진다(거래 시간만 그날 값이다).
  */
 function krOpening(input: StockPromptInput): { intro: string; market: string; us: string; fresh: string } {
   const day = input.sessionDate ?? "(거래일 미상)";
-  if (input.priorClose) return krPriorCloseOpening(input.priorClose);
-  switch (input.krLateOpen ? "before" : krPhase(input.now, input.sessionDate)) {
+  const hours = input.krHours ?? KR_HOURS;
+  const [open, close] = [hhmm(hours.open), hhmm(hours.close)];
+  if (input.priorClose) return krPriorCloseOpening(input.priorClose, `${open}~${close}`);
+  switch (krPhase(input.now, input.sessionDate, hours)) {
     case "after":
       return {
-        intro: `이 브리핑은 **한국장 마감 후 정리**다. 오늘 ${day} 정규장은 15:30 에 이미 끝났고 [확정 시세]는 마감 뒤에 조회한 값이다.
+        intro: `이 브리핑은 **한국장 마감 후 정리**다. 오늘 ${day} 정규장은 ${close} 에 이미 끝났고 [확정 시세]는 마감 뒤에 조회한 값이다.
 오늘 장에서 있었던 일과 다음 거래일을 앞두고
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 오늘 시황과 마감 배경",
@@ -369,7 +382,7 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
       };
     case "open":
       return {
-        intro: `이 브리핑은 **한국장 장중 점검**이다. 오늘 ${day} 정규장(09:00~15:30)이 열려 있고 [확정 시세]는 아직 종가가 아니다.
+        intro: `이 브리핑은 **한국장 장중 점검**이다. 오늘 ${day} 정규장(${open}~${close})이 열려 있고 [확정 시세]는 아직 종가가 아니다.
 지금까지 나온 것 가운데
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 장중 시황과 전일 마감 배경",
@@ -378,7 +391,7 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
       };
     default:
       return {
-        intro: `이 브리핑은 **한국장 개장 전(${input.krLateOpen ? "10:00" : "09:00"} 개장) 프리뷰**다. 오늘 ${day} 한국장을 앞두고
+        intro: `이 브리핑은 **한국장 개장 전(${open} 개장) 프리뷰**다. 오늘 ${day} 한국장을 앞두고
 알아야 할 사실을 정리한다.`,
         market: "코스피·코스닥 시황과 전일 마감 배경",
         us: "**전일 미국장 결과가 오늘 한국장에 미치는 영향**",
@@ -391,10 +404,10 @@ function krOpening(input: StockPromptInput): { intro: string; market: string; us
  * 오늘 값을 빼고 직전 정규장 종가를 실은 국내 회차의 첫머리(장중, 마감 직후). 08:00·17:00 정기 회차에는 쓰이지 않는다.
  * 장중 기사가 함께 검색되므로, 기사 속 장중 숫자와 표의 종가를 섞지 않게 못 박는다.
  */
-function krPriorCloseOpening(p: StockPriorClose): ReturnType<typeof krOpening> {
+function krPriorCloseOpening(p: StockPriorClose, hours: string): ReturnType<typeof krOpening> {
   const state = p.trading
-    ? `오늘 ${p.session} 정규장은 **지금 열려 거래 중이다.** 아직 마감되지 않았다.`
-    : `오늘 ${p.session} 정규장의 **종가가 아직 확정 값으로 확인되지 않았다.**`;
+    ? `오늘 ${p.session} 정규장(${hours})은 **지금 열려 거래 중이다.** 아직 마감되지 않았다.`
+    : `오늘 ${p.session} 정규장(${hours})의 **종가가 아직 확정 값으로 확인되지 않았다.**`;
   return {
     intro: `이 브리핑은 **한국장 ${p.trading ? "장중 점검" : "점검"}**이다.
 ⛔ ${state}
