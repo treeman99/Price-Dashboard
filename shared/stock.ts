@@ -241,10 +241,11 @@ export function closeCaution(points: StockPoint[] | undefined): string | null {
  * 직전 마감 값을 실은 회차의 안내 한 줄. 화면과 메일이 같이 쓴다. 없으면 null.
  * 브리핑은 다음 회차까지 남으므로 거래 중이던 때를 함께 적는다 — 시각이 없으면 이튿날 아침에 거짓말이 된다.
  */
-export function priorCloseNotice(s: Pick<StockSnapshot, "priorClose">): string | null {
+export function priorCloseNotice(s: Pick<StockSnapshot, "priorClose"> & { market?: StockMarket }): string | null {
   const p = s.priorClose;
   if (!p) return null;
-  const why = p.trading ? `뉴욕장 거래 중(${p.at.slice(5)} 기준)` : `뉴욕장 ${p.session.slice(5)} 종가 확정 전(${p.at.slice(5)} 기준)`;
+  const place = s.market === "kr" ? "국내장" : "뉴욕장";
+  const why = p.trading ? `${place} 거래 중(${p.at.slice(5)} 기준)` : `${place} ${p.session.slice(5)} 종가 확정 전(${p.at.slice(5)} 기준)`;
   return `${why} · 시세는 ${p.asOf.slice(5)} 마감 값`;
 }
 
