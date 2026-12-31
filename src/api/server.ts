@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.ts";
 import { log } from "../util/log.ts";
+import { originGuard } from "./origin-guard.ts";
 import { api } from "./routes.ts";
 import { settingsApi } from "./settings-routes.ts";
 
@@ -13,6 +14,7 @@ const webDist = path.join(repoRoot, "web", "dist");
 
 export function createApp() {
   const app = express();
+  app.use(originGuard); // 맨 앞에 둔다 — 뒤에 붙는 것은 모두 이 검사를 거친다.
   app.use(express.json());
 
   // API
