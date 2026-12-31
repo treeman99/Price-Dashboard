@@ -113,8 +113,7 @@ function SetIndex({ i }: { i: number }) {
  * 클립보드 복사.
  *
  * `navigator.clipboard` 는 보안 컨텍스트에만 있다. localhost 는 보안 컨텍스트라 평소엔
- * 문제없지만, 이 대시보드를 `http://<집안 IP>:7777` 로 열면 undefined 가 되어 조용히
- * 실패한다 — 사용자에게는 "버튼이 고장났다"로 보인다. 그래서 구식 execCommand 폴백을 둔다.
+ * 문제없지만, 권한 거부 등으로 실패하면 조용히 끝난다 — 사용자에게는 "버튼이 고장났다"로 보인다. 그래서 구식 execCommand 폴백을 둔다.
  */
 async function copyToClipboard(text: string): Promise<boolean> {
   try {

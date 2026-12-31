@@ -333,8 +333,8 @@ const GOOGLE_CALLBACK_PATH = "/api/google/callback";
  *
  * 포트는 .env(PORT)로 바뀔 수 있어 **요청의 Host 에서 가져오고**, 스킴·호스트이름은
  * `http://localhost` 로 못 박는다. Google 은 등록된 리디렉션 URI 와 문자열이 **정확히 같을 때만**
- * 코드를 내주는데, 같은 서버를 `127.0.0.1` 이나 LAN IP 로 열어 두고 눌렀다는 이유로 주소가
- * 갈라지면 그 주소들은 Console 에 등록돼 있지도 않아 redirect_uri_mismatch 로 끝난다.
+ * 코드를 내주는데, 같은 서버를 `127.0.0.1` 로 열어 두고 눌렀다는 이유로 주소가
+ * 갈라지면 그 주소는 Console 에 등록돼 있지도 않아 redirect_uri_mismatch 로 끝난다.
  * (Host 에 포트가 없으면 이 서버가 실제로 듣고 있는 포트를 쓴다.)
  */
 function googleRedirectUri(req: Request): string {
