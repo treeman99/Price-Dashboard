@@ -42,7 +42,8 @@ export function createApp() {
 
 export function startServer() {
   const app = createApp();
-  return app.listen(config.port, () => {
+  // 로그인이 없으므로 이 맥에서만 듣는다. 주소를 빼면 같은 네트워크의 모든 기기에 열린다.
+  return app.listen(config.port, "127.0.0.1", () => {
     log.info(`API/대시보드 서버 시작: http://localhost:${config.port}`);
   });
 }
