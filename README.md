@@ -170,7 +170,7 @@ cp .env.example .env   # 키 입력 (이미 .env 가 있다면 생략)
 | `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | 팝업·전시에 필수 | 네이버 검색 API(webkr/blog). 팝업·전시 원본 코퍼스 = LLM 씨앗 + 링크 진실원 + 폴백. 없으면 그 탭이 빈 화면이 된다(다른 탭은 무관) |
 | `ANTHROPIC_API_KEY` | 선택 | Opus 큐레이션용. Codex 선택 시에는 불필요 |
 | `EVENTS_VERIFY_DATES` | 선택 | 팝업/전시 날짜 검증. 수집 뒤 서버가 링크 원문(robots.txt 준수, 우회 없음)에서 행사 기간을 다시 확인해 고치고 종료된 행사를 제외(확인 못 하면 그대로 둠). 끄려면 `EVENTS_VERIFY_DATES=false`(**대시보드 설정에서도 변경 가능, 대시보드 값 우선**). 2026-12-07 부터 insane-engine(`INSANE_*`)은 쓰지 않는다 |
-| `PORT` | 기본 7777 | 대시보드/API 포트. 로그인이 없어 이 맥(`127.0.0.1`)에서만 열리고 다른 기기에서는 접속할 수 없다 |
+| `PORT` | 기본 7777 | 대시보드/API 포트. 로그인이 없어 이 맥(`127.0.0.1`)에서만 열리고 다른 기기에서는 접속할 수 없다. 주소는 `localhost`와 `127.0.0.1`만 되고, 다른 웹사이트가 이 맥의 브라우저로 보낸 요청은 403으로 거절한다(`src/api/origin-guard.ts`). curl·스크립트는 그대로 된다 |
 | `EVENTS_COLLECT_TIME` · `REPORT_COLLECT_TIMES` · `STOCK_KR/US_COLLECT_TIMES` · `STOCK_PULSE_TIMES` | 기본 10:00 · 09:00,17:00 · 08:00 / 18:00 · 장중 매시 | 탭별 자동 수집 시각(로컬). `REPORT_COLLECT_TIMES` 는 뉴스·유튜브를 함께 갱신하는 세 모델 통합 보고서 일정. **대시보드 설정에서도 변경 가능(대시보드 값 우선)** — 화면에서는 요일·격주·매월까지 |
 | `NOTIFY_EMAIL` · `GMAIL_ADDRESS` · `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` · `NOTIFY_IMESSAGE` · `IMESSAGE_TO` | 선택 | 메일(Gmail API OAuth)·문자(iMessage) 전역 스위치·자격. 통합 보고서는 메일·문자('보고서' 탭 '메일로 받기'·'문자로 받기', 기본 꺼짐과 AND), 증시 브리핑·팝업/전시·스킬 랭킹은 **메일만**(각 탭 운영 설정 '메일로 받기', 기본 켜짐과 AND — 정시·보충 실행 때, 증시는 슬롯마다 1회) |
 | `DAILY_NEWS_DIR` · `DAILY_REPORT_COLLECTOR` · `DAILY_REPORT_TIMEOUT_MIN` | 기본 봇 홈 · `<DIR>/collector/daily-report.mjs` · 75 | 통합 보고서 수집기 위치·출력 폴더·1회 실행 상한(분) |
